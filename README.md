@@ -1,4 +1,5 @@
 <div align="center">
+  <img src="docs/canary.png" width="112" height="112" alt="Canary logo">
 
 # Canary
 
