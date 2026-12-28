@@ -399,3 +399,17 @@ for code in [
   #"axios.post(url,{id:addon.readMacPlatformUuid()})"#,
 ] { precondition(RequestEvidence.detect(Data(code.utf8)) != nil, code) }
 precondition(Finch().components(multi).contains("device_check_token"))
+let delivery = #"function q7(a,b){fetch(a,{body:JSON.stringify({p:b})});}"#
+let paired =
+  delivery
+  + #"q7(dest,{x:os.hostname(),y:os.userInfo().username});axios.post(url,{t:os.machineIdSync()})"#
+let labels = RequestEvidence.findings(Data(paired.utf8))
+precondition(
+  labels.count == 3 && labels.contains("Request pattern: account name in fetch"), "\(labels)")
+for negative in ["q7(os.hostname(),42)", "log(os.hostname())", "q7(dest,'hostname()')"] {
+  precondition(RequestEvidence.findings(Data((delivery + negative).utf8)).isEmpty)
+}
+let nativeFile = tmp.appendingPathComponent("probe")
+try Data("unrelated _gethostname".utf8).write(to: nativeFile)
+precondition(NativeImports.inspect(nativeFile).isEmpty)
+print("Renamed wrapper, multiple fields, argument isolation and native string control passed")

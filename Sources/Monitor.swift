@@ -33,8 +33,8 @@ struct Package: Codable, Equatable {
     return identity && events
   }
   var clueText: String {
-    if let requestEvidence {
-      return requestEvidence
+    if requestEvidence != nil {
+      return (signals ?? []).joined(separator: "\n")
         + ". The code constructs a request. Execution and receipt are unknown. Verify the purpose before opening."
     }
     if inlineRequest {
@@ -64,8 +64,15 @@ struct Package: Codable, Equatable {
     if watchedBuild && (old?.watchedBuild != true || old?.version != version) { return true }
     if marker && old?.marker != true { return true }
     if inlineRequest && old?.inlineRequest != true { return true }
+    if let old, old.stamp.hasPrefix("8/"), inlineRequest,
+      !(signals ?? []).filter({ $0.hasPrefix(RequestEvidence.prefix) }).allSatisfy({
+        old.signals?.contains($0) == true
+      })
+    {
+      return true
+    }
     guard let old else { return false }
-    if devicePost && !old.devicePost && old.stamp.hasPrefix("7/") { return true }
+    if devicePost && !old.devicePost && old.stamp.hasPrefix("8/") { return true }
     if old.team != "unavailable" && team != old.team { return true }
     let added = Set(addedAccess(over: old))
     return !added.isDisjoint(with: [
@@ -216,10 +223,20 @@ struct Package: Codable, Equatable {
     let manifests =
       [manifest]
       + frameworks.prefix(64).map { $0.appendingPathComponent("Resources/PrivacyInfo.xcprivacy") }
+    guard let data = readMetadata(info),
+      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil)
+        as? [String: Any]
+    else { return nil }
+    let executable = (plist["CFBundleExecutable"] as? String).flatMap { name -> URL? in
+      guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return nil }
+      let file = root.appendingPathComponent("MacOS").appendingPathComponent(name)
+      return contained(file) ? file : nil
+    }
     var components = Components(resources: resources, frameworks: frameworkRoot)
     let stamp =
-      "7/" + (components.partial ? "partial/" : "sample/")
+      "8/" + (components.partial ? "partial/" : "sample/")
       + ([url, info, resources, signature] + manifests + components.files
+      + [executable].compactMap { $0 }
       + ["MacOS", "PlugIns", "Frameworks", "XPCServices"].map { root.appendingPathComponent($0) })
       .map {
         let d = try? fm.attributesOfItem(atPath: $0.path)
@@ -227,10 +244,6 @@ struct Package: Codable, Equatable {
           + String((d?[.size] as? NSNumber)?.intValue ?? 0)
       }.joined(separator: "/")
     if let old, old.stamp == stamp { return old }
-    guard let data = readMetadata(info),
-      let plist = try? PropertyListSerialization.propertyList(from: data, format: nil)
-        as? [String: Any]
-    else { return nil }
     var code: SecStaticCode?
     var details: CFDictionary?
     if SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code {
@@ -307,7 +320,8 @@ struct Package: Codable, Equatable {
         incomplete = true
       }
     }
-    let archiveMatch = components.inspect(root: bundleRoot)
+    let archiveMatch =
+      components.inspect(root: bundleRoot) + (executable.map(NativeImports.inspect) ?? [])
     let marker =
       parts.contains { $0.lowercased().contains("umber-finch") }
       || archiveMatch.contains("Umber Finch")
@@ -615,7 +629,7 @@ final class Monitor: ObservableObject {
       let priority = p.requiresReview(after: old)
       if let old, !priority, old.version == p.version, old.team == p.team, old.parts == p.parts,
         old.marker == p.marker,
-        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix("7/")
+        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix("8/")
       {
         continue
       }

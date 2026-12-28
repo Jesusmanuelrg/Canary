@@ -59,3 +59,12 @@ if test -d /System/Applications/TextEdit.app; then
   test "$status" = 1
 fi
 echo 'Guard audit exit codes passed'
+native="$work/Probe.app/Contents"
+mkdir -p "$native/MacOS"
+plutil -create xml1 "$native/Info.plist"
+plutil -insert CFBundleExecutable -string Probe "$native/Info.plist"
+printf '#include <unistd.h>\nint main(void){ char b[256];return gethostname(b,256); }\n' |
+  clang -x c - -o "$native/MacOS/Probe"
+"$bin" --check-app "$work/Probe.app" > "$work/out"
+grep -q 'Native import · computer name (gethostname)' "$work/out"
+echo 'Native import recognized without executing the fixture or triggering a blocking finding'

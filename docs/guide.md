@@ -100,3 +100,9 @@ For a reproducible check, run ./test.sh. The test uses an unfamiliar app, a synt
 ## Optional traffic in Claude Code
 
 Canary --private-code passes its arguments to claude via /usr/bin/env with CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1, DISABLE_TELEMETRY=1, DISABLE_ERROR_REPORTING=1 and CLAUDE_CODE_ENABLE_TELEMETRY=0. Only use this with a trusted PATH. It does not edit your settings files. The settings copy action places the equivalent command on the clipboard. Review [Anthropic’s current documentation](https://code.claude.com/docs/en/data-usage) for exclusions such as WebFetch checks. This controls the session environment, without verifying the client’s actual outgoing traffic.
+
+## Precision and coverage
+
+Canary 1.10 also checks the main executable’s 64-bit Mach-O symbol table for selected undefined external symbols. The [import reader](../Sources/NativeImports.swift) supports thin binaries and standard universal containers, with bounded command, symbol and string table reads. An import indicates a dependency. It does not show that the app called the API or sent its output. Stripped, dynamically resolved and unsupported binaries can yield no findings. A library string reference is weaker evidence than an import. Neither alone triggers a guarded refusal.
+
+The JavaScript check can follow several data categories through a simple named function that forwards arguments to a supported request body. It records distinct category and API pairs, up to 16 per archive. It omits arbitrary variable names, literal field values and destinations. This can miss changes that reuse the same data category and API. Reassignment, complex scopes, callbacks, unknown transports, native code and encrypted modules still need manual analysis. The tests include a renamed two-argument wrapper and verify that a read used only as its URL is not reported as body data.

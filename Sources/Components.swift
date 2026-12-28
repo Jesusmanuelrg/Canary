@@ -87,7 +87,7 @@ struct Components {
       if archive { needles["4002574122"] = "Known device-check switch identifier" }
       var tail = Data()
       var offset = 0
-      var matched = false
+      var requests = Set<String>()
       do {
         while offset < size {
           guard
@@ -101,9 +101,11 @@ struct Components {
           autoreleasepool {
             tail.append(chunk)
             let sample = offset < 16 * 1024 * 1024
-            if archive && sample && !matched, let hit = RequestEvidence.detect(tail) {
-              evidence.insert(hit + (main ? "" : " · " + label))
-              matched = true
+            if archive && sample && requests.count < 16 {
+              for hit in RequestEvidence.findings(tail).sorted() where requests.count < 16 {
+                requests.insert(hit)
+                evidence.insert(hit + (main ? "" : " · " + label))
+              }
             }
             for (name, meaning) in needles {
               if archive && !sample

@@ -107,7 +107,7 @@ struct Finch {
     return files == 0 ? "Earlier versions unknown" : "No listed version found in these logs"
   }
   func components(_ p: Package?) -> String {
-    guard let p, let signals = p.signals, p.stamp.hasPrefix("7/") else {
+    guard let p, let signals = p.signals, p.stamp.hasPrefix("8/") else {
       return "No current component scan."
     }
     let relevant = signals.filter {

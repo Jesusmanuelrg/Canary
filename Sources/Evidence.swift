@@ -13,10 +13,12 @@ enum RequestEvidence {
     pattern:
       #"(?s)//[^\r\n]*|/\*.*?(?:\*/|\z)|"(?:\\.|[^"\\])*+"?|'(?:\\.|[^'\\])*+'?|`(?:\\.|[^`\\])*+`?|[a-zA-Z_$][a-zA-Z0-9_$]*|[^\s]"#
   )
-  static func detect(_ data: Data) -> String? {
+  static func detect(_ data: Data) -> String? { findings(data).sorted().first }
+  static func findings(_ data: Data) -> Set<String> {
+    var results = Set<String>()
     guard reads.keys.contains(where: { data.range(of: Data($0.utf8)) != nil }),
       ["fetch", "sendBeacon", "axios"].contains(where: { data.range(of: Data($0.utf8)) != nil })
-    else { return nil }
+    else { return [] }
     // Bound tokenization on large or generated bundles. Skip excess candidates.
     var budget = 32
     for name in reads.keys.sorted() {
@@ -25,19 +27,19 @@ enum RequestEvidence {
       while cursor < data.endIndex, let hit = data.range(of: needle, in: cursor..<data.endIndex) {
         let start = max(data.startIndex, hit.lowerBound - 2048)
         let end = min(data.endIndex, hit.upperBound + 2048)
-        if let result = parse(String(decoding: data[start..<end], as: UTF8.self)) { return result }
+        results.formUnion(parse(String(decoding: data[start..<end], as: UTF8.self)))
         budget -= 1
-        if budget == 0 { return nil }
+        if budget == 0 { return results }
         cursor = hit.upperBound
       }
     }
-    return nil
+    return results
   }
-  private static func parse(_ text: String) -> String? {
+  private static func parse(_ text: String) -> Set<String> {
     let ns = text as NSString
     var statement = [String]()
     var flow = FlowState()
-    var result: String?
+    var result = Set<String>()
     tokens.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) {
       match, _, stop in
       guard let match else { return }
@@ -58,7 +60,7 @@ enum RequestEvidence {
         return
       }
       if word == ";" {
-        if statement.contains("function"), statement.contains("return"), statement.last == ")" {
+        if statement.first == "function", statement.last == ")" {
           return
         }
         flow.record(statement)
@@ -66,15 +68,13 @@ enum RequestEvidence {
         return
       }
       statement.append(word)
-      if word == "}", statement.contains("function"), statement.contains("return") {
-        flow.record(statement)
+      if word == "}", statement.first == "function",
+        statement.filter({ $0 == "{" }).count == statement.filter({ $0 == "}" }).count {
+        if statement.count > 3 && statement[3] == ")" { flow.record(statement) }
         statement = []
         return
       }
-      if word == ")", let hit = flow.request(statement) {
-        result = hit
-        stop.pointee = true
-      }
+      if word == ")" { result.formUnion(flow.requests(statement)) }
     }
     return result
   }
@@ -91,8 +91,9 @@ enum RequestEvidence {
     return v.dropFirst().elementsEqual(tail) ? kind : nil
   }
   private struct FlowState {
-    var values = [String: String]()
-    var functions = [String: String]()
+    var values = [String: Set<String>]()
+    var functions = [String: Set<String>]()
+    var forwarders = [String: ([Int], String)]()
 
     mutating func record(_ s: [String]) {
       guard !s.isEmpty else { return }
@@ -113,11 +114,13 @@ enum RequestEvidence {
     }
 
     // Only immutable bindings, zero-argument returns and literal containers propagate.
-    func resolve(_ expr: ArraySlice<String>, depth: Int = 0) -> String? {
-      guard let first = expr.first, depth < 8 else { return nil }
-      if let label = RequestEvidence.source(expr) { return label }
-      if expr.count == 1 { return values[first] }
-      if expr.count == 3 && expr.suffix(2).elementsEqual(["(", ")"]) { return functions[first] }
+    func resolve(_ expr: ArraySlice<String>, depth: Int = 0) -> Set<String> {
+      guard let first = expr.first, depth < 8 else { return [] }
+      if let label = RequestEvidence.source(expr) { return [label] }
+      if expr.count == 1 { return values[first] ?? [] }
+      if expr.count == 3 && expr.suffix(2).elementsEqual(["(", ")"]) {
+        return functions[first] ?? []
+      }
       if expr.starts(with: ["JSON", ".", "stringify", "("]), expr.last == ")" {
         return resolve(expr.dropFirst(4).dropLast(), depth: depth + 1)
       }
@@ -125,13 +128,14 @@ enum RequestEvidence {
         return resolve(expr.dropFirst().dropLast(), depth: depth + 1)
       }
       guard (first == "{" && expr.last == "}") || (first == "[" && expr.last == "]") else {
-        return nil
+        return []
       }
+      var found = Set<String>()
       for field in split(expr.dropFirst().dropLast()) {
         let value = field.dropFirst().first == ":" ? field.dropFirst(2) : field
-        if let label = resolve(value, depth: depth + 1) { return label }
+        found.formUnion(resolve(value, depth: depth + 1))
       }
-      return nil
+      return found
     }
 
     func split(_ input: ArraySlice<String>) -> [ArraySlice<String>] {
@@ -154,7 +158,41 @@ enum RequestEvidence {
       return parts
     }
 
-    func request(_ s: [String]) -> String? {
+    mutating func requests(_ s: [String]) -> Set<String> {
+      // A simple named wrapper may pass a parameter into the request body.
+      if s.first == "function", s.count > 9, s[2] == "(", let end = s.firstIndex(of: ")"),
+        end > 3, end + 1 < s.count, s[end + 1] == "{"
+      {
+        let params = split(s[3..<end])
+        let call = Array(s.dropFirst(end + 2))
+        guard params.count <= 8, params.allSatisfy({ $0.count == 1 }),
+          let (body, api) = Self.requestBody(call)
+        else { return [] }
+        var local = FlowState()
+        var indexes = [Int]()
+        for (i, param) in params.enumerated() {
+          local.values[param.first!] = ["parameter"]
+          if local.resolve(body).contains("parameter") {
+            indexes.append(i)
+          }
+          local.values.removeAll()
+        }
+        forwarders[s[1]] = (indexes, api)
+        return FlowState().resolve(body).mapLabels(api)
+      }
+      if let (body, api) = Self.requestBody(s) { return resolve(body).mapLabels(api) }
+      if s.count > 3, let (indexes, api) = forwarders[s[0]], s[1] == "(" {
+        let args = split(s.dropFirst(2).dropLast())
+        var labels = Set<String>()
+        for index in indexes where args.indices.contains(index) {
+          labels.formUnion(resolve(args[index]))
+        }
+        return labels.mapLabels(api)
+      }
+      return []
+    }
+
+    static func requestBody(_ s: [String]) -> (ArraySlice<String>, String)? {
       guard let i = s.lastIndex(where: { $0 == "fetch" || $0 == "sendBeacon" || $0 == "axios" }),
         i == 0 || s[i - 1] != "." || s[i] == "sendBeacon"
       else { return nil }
@@ -164,17 +202,24 @@ enum RequestEvidence {
         call = call.dropFirst(2)
       }
       guard call.first == "(" else { return nil }
-      let args = split(call.dropFirst())
+      let args = FlowState().split(call.dropFirst())
       guard args.count >= 2 else { return nil }
       var body = args[1]
       if s[i] == "fetch" {
         guard body.first == "{", body.last == "}" else { return nil }
-        let fields = split(body.dropFirst().dropLast()).filter { $0.starts(with: ["body", ":"]) }
+        let fields = FlowState().split(body.dropFirst().dropLast()).filter {
+          $0.starts(with: ["body", ":"])
+        }
         guard fields.count == 1 else { return nil }
         body = fields[0].dropFirst(2)
       }
-      guard let kind = resolve(body) else { return nil }
-      return RequestEvidence.prefix + kind + " in " + (s[i] == "axios" ? "axios.post" : s[i])
+      return (body, s[i] == "axios" ? "axios.post" : s[i])
     }
+  }
+}
+
+extension Set where Element == String {
+  fileprivate func mapLabels(_ api: String) -> Set<String> {
+    Set(map { RequestEvidence.prefix + $0 + " in " + api })
   }
 }
