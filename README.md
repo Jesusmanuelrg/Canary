@@ -62,7 +62,7 @@ Under **Apps → Recent changes**, select an app to see up to five recent change
 
 ## What if nobody knows the tracker’s name?
 
-Canary checks for direct identifier reads and simple adjacent variable assignments in selected Electron code. Imagine an update adds this line with an arbitrary field name.
+Canary follows selected device reads through simple helper functions, immutable variables and nested request bodies in sampled Electron code. It also checks native library references and secondary archives separately. Imagine an update adds this line with an arbitrary field name.
 
 ```js
 const machine = os.hostname();
@@ -137,7 +137,7 @@ Text matching is best effort. The JSON preview preserves shape, array lengths an
 
 ## Your data
 
-No account, cloud service, root helper or installed TLS certificate. The local journal can contain app and process names, dates, version history, masked addresses and component names. It is **unencrypted**. Enable **Keep new network events in memory** to limit future network writes. Previously saved records stay on disk until cleared or expired.
+No account, cloud service, root helper or installed TLS certificate. The local journal can contain app and process names, dates, version history, masked addresses and component names. Canary encrypts the journal using AES-GCM with a local Keychain key. Choose 1, 3, 7 or 30 days of event history in Settings. Plaintext exports, system notifications and launcher approvals are separate. Enable **Keep new network events in memory** to limit future network writes. Previously saved records stay on disk until cleared or expired.
 
 [Storage, sampling and alert details](docs/guide.md) · [Detector source](Sources/Monitor.swift) · [Masking source](Sources/Core.swift)
 
@@ -152,4 +152,4 @@ No account, cloud service, root helper or installed TLS certificate. The local j
 
 The desktop app has no third-party package dependencies. The [film](launch/) has a separate toolchain and original synthesized audio.
 
-[Verification notes and release limits](docs/verification.md) · [Related tools](docs/landscape.md)
+[Detection benchmark](docs/benchmark.md) · [Verification notes and release limits](docs/verification.md) · [Related tools](docs/landscape.md)

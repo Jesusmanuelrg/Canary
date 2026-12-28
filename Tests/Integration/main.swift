@@ -1,12 +1,14 @@
+import CryptoKit
 import Foundation
 
+let testKey = SymmetricKey(size: .bits256)
 let fm = FileManager.default
 let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 let apps = tmp.appendingPathComponent("Applications")
 let journal = tmp.appendingPathComponent("data")
 try fm.createDirectory(at: apps, withIntermediateDirectories: true)
 defer { try? fm.removeItem(at: tmp) }
-let m = Monitor(directory: journal, applicationRoots: [apps])
+let m = Monitor(directory: journal, applicationRoots: [apps], testingKey: testKey)
 func waitFor(_ condition: () -> Bool) {
   let end = Date().addingTimeInterval(10)
   while !condition() && Date() < end { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
@@ -67,9 +69,12 @@ precondition(
     $0.kind == "New peer" && $0.app == "Claude Helper" && $0.detail.contains(m.maskedPeer(flow(0)))
   }.count == 1)
 m.disk.sync {}
-let raw = try String(contentsOf: m.file, encoding: .utf8)
+let vault = try Vault(folder: journal, testingKey: testKey)
+let encrypted = try Data(contentsOf: vault.file)
+precondition(encrypted.range(of: Data("Claude Helper".utf8)) == nil)
+let raw = String(decoding: try JSONEncoder().encode(vault.load()), as: UTF8.self)
 precondition(!raw.contains("192.0.2.7") && raw.contains("12582912 B sent"))
-let restored = Monitor(directory: journal, applicationRoots: [apps])
+let restored = Monitor(directory: journal, applicationRoots: [apps], testingKey: testKey)
 precondition(restored.journal.entries.count == m.journal.entries.count && restored.hadBaseline)
 print("Alert, aggregation, privacy and reload checks passed")
 precondition(Privacy.gate(Data([1, 2, 3])) == nil)
@@ -103,7 +108,7 @@ m.accept([ephemeral])
 precondition(m.journal.entries.contains { $0.app == "PrivateFixture" })
 m.setTransient(false)
 m.disk.sync {}
-let saved = try String(contentsOf: m.file, encoding: .utf8)
+let saved = String(decoding: try JSONEncoder().encode(vault.load()), as: UTF8.self)
 precondition(!saved.contains("PrivateFixture") && m.journal.known.count == before)
 print("Private network history stayed in memory across a settings change")
 var report = Finch()
@@ -123,7 +128,8 @@ try fm.createDirectory(at: suspect, withIntermediateDirectories: true)
 let plist = try PropertyListSerialization.data(
   fromPropertyList: ["CFBundleShortVersionString": "20.3155.1"], format: .xml, options: 0)
 try plist.write(to: suspect.appendingPathComponent("Info.plist"))
-let fresh = Monitor(directory: tmp.appendingPathComponent("new"), applicationRoots: [apps])
+let fresh = Monitor(
+  directory: tmp.appendingPathComponent("new"), applicationRoots: [apps], testingKey: testKey)
 fresh.scan()
 waitFor { fresh.journal.initialized }
 precondition(fresh.journal.entries.contains { $0.alert && $0.kind == "Affected build" })
@@ -241,6 +247,9 @@ precondition(
   ]) == ["Entitlement · Outgoing network"])
 print("Legacy inline findings, entitlement flags and resolved shortcuts passed")
 let sends = [
+  #"const xyz=os.hostname();log(xyz);fetch(endpoint,{body:JSON.stringify({slot:xyz})})"#,
+  #"function read(){return os.hostname()} fetch(url,{body:JSON.stringify({x:read()})})"#,
+  #"const read=()=>os.hostname();const val=read();const payload={user:{id:val}};const body=JSON.stringify(payload);fetch(url,{body:body,method:'POST'})"#,
   #"const xyz=os.hostname();fetch(endpoint,{body:JSON.stringify({slot:xyz})})"#,
   #"const acct=os.userInfo().username;navigator.sendBeacon(url,JSON.stringify({acct}))"#,
   #"axios.post("/demo",{k:mod.machineIdSync()})"#,
@@ -252,7 +261,6 @@ for snippet in sends {
 for snippet in [
   "// " + sends[0], "/* " + sends[0] + " */", "'" + sends[0] + "'",
   #"const xyz=os.hostname();fetch(endpoint,{body:JSON.stringify({slot:other})})"#,
-  #"const xyz=os.hostname();log(xyz);fetch(endpoint,{body:JSON.stringify({slot:xyz})})"#,
   #"axios.post(url,{id:os.hostname().length})"#,
 ] { precondition(RequestEvidence.detect(Data(snippet.utf8)) == nil, snippet) }
 print(
@@ -298,7 +306,8 @@ precondition(
 precondition(locationPackage.requiresReview(after: embedded))
 print("Embedded usage, tracking and identity linkage passed")
 
-let launches = Monitor(directory: tmp.appendingPathComponent("launches"), applicationRoots: [apps])
+let launches = Monitor(
+  directory: tmp.appendingPathComponent("launches"), applicationRoots: [apps], testingKey: testKey)
 launches.scan()
 waitFor { launches.journal.initialized }
 let installed = launches.journal.packages
@@ -341,3 +350,52 @@ try fm.createSymbolicLink(
   withDestinationURL: resources)
 precondition(Package.scan(hidden, old: nil) == nil)
 print("Hidden launches stay out of inventory and redirected resources are rejected")
+
+let migrationDir = tmp.appendingPathComponent("migration")
+let oldVault = try Vault(folder: migrationDir, testingKey: testKey)
+var legacyJournal = Journal()
+legacyJournal.entries = [
+  Entry(
+    date: Date().addingTimeInterval(-2 * 86400), kind: "Updated", app: "SensitiveTest",
+    detail: "private", alert: false)
+]
+try JSONEncoder().encode(legacyJournal).write(to: oldVault.legacy)
+let migrated = try oldVault.load()
+precondition(migrated.entries.count == 1 && !fm.fileExists(atPath: oldVault.legacy.path))
+let secure = Monitor(directory: migrationDir, applicationRoots: [], testingKey: testKey)
+secure.setRetention(1)
+secure.disk.sync {}
+let trimmed = try oldVault.load()
+precondition(trimmed.entries.isEmpty && trimmed.days == 1)
+var broken = try Data(contentsOf: oldVault.file)
+broken[broken.count - 1] ^= 1
+try broken.write(to: oldVault.file)
+let failed = Monitor(directory: migrationDir, applicationRoots: [], testingKey: testKey)
+failed.save()
+failed.disk.sync {}
+let unchanged = try Data(contentsOf: oldVault.file)
+precondition(!failed.canSave && unchanged == broken)
+print("Encrypted migration, automatic expiry and authenticated read failure passed")
+
+let addon = resources.appendingPathComponent("app.asar.unpacked/vendor/demo.node")
+try fm.createDirectory(at: addon.deletingLastPathComponent(), withIntermediateDirectories: true)
+let capabilities = [
+  "readMacPlatformUuid", "listTcpListeners", "currentInputAgeMs", "hardwareKeyGetOrCreate",
+]
+try Data(capabilities.joined(separator: "\0").utf8).write(to: addon)
+let web = resources.appendingPathComponent("secondary.asar")
+let post = #"p(`/org/${id}/device_check_token`,{method:"POST",body:JSON.stringify(e)})"#
+try Data(post.utf8).write(to: web)
+let multi = Package.scan(demo, old: nil)!
+precondition(
+  multi.devicePost && !multi.inlineRequest && capabilities.allSatisfy(multi.clueText.contains))
+try Data("unrelated".utf8).write(to: web, options: .atomic)
+let removed = Package.scan(demo, old: multi)!
+precondition(!removed.devicePost && removed.receipt(previous: multi).contains("No longer found"))
+print("Separate native capabilities, endpoint reference and removal passed")
+for code in [
+  #"function read(){return os.hostname();} fetch(u,{body:JSON.stringify({d:read()})})"#,
+  #"axios.post(url,{x:os['hostname']()})"#,
+  #"axios.post(url,{id:addon.readMacPlatformUuid()})"#,
+] { precondition(RequestEvidence.detect(Data(code.utf8)) != nil, code) }
+precondition(Finch().components(multi).contains("device_check_token"))

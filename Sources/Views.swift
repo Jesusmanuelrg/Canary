@@ -183,8 +183,8 @@ struct Changelog: View {
           .accessibilityAddTraits(.isHeader)
         Text(
           changes.isEmpty
-            ? "No changes recorded in the last 7 days."
-            : "Changes from the last 7 days. Quiet changes didn’t raise an alert."
+            ? "No changes recorded in retained history."
+            : "Changes from retained history. Quiet changes didn’t raise an alert."
         ).note()
       }
       ForEach(all ? changes : Array(changes.prefix(5))) { change in
@@ -832,7 +832,7 @@ struct Dashboard: View {
               Text(last.changeTitle)
               Text(last.date.formatted(.dateTime.month(.abbreviated).day())).foregroundStyle(subtle)
             } else {
-              Text("None in 7 days").foregroundStyle(subtle)
+              Text("None recorded").foregroundStyle(subtle)
             }
           }.font(.system(size: 13)),
           Text(p.version).foregroundStyle(subtle).truncationMode(.middle).help(p.version),
@@ -1008,8 +1008,22 @@ struct Dashboard: View {
         }
         group("Local storage") {
           setting(
+            "Keep activity for",
+            "Shortening this period immediately expires older events. The inventory and known peers remain until cleared."
+          ) {
+            Picker(
+              "Event retention",
+              selection: Binding(get: { m.journal.days }, set: { m.setRetention($0) })
+            ) {
+              ForEach([1, 3, 7, 30], id: \.self) { days in
+                Text(days == 1 ? "1 day" : "\(days) days").tag(days)
+              }
+            }.labelsHidden().fixedSize()
+          }
+          Rule().padding(.leading, 16)
+          setting(
             "History and known peers",
-            "Up to 2,000 events, including app changes, for 7 days while running. The app inventory and up to 12,000 known route aliases persist between launches. IPs are masked on disk. Process names remain visible locally."
+            "Up to 2,000 events. The journal is encrypted with a local Keychain key. Clear removes events and known peers. The current app inventory stays."
           ) {
             Button("Clear…", role: .destructive) { confirm = true }.buttonStyle(
               ActionStyle(kind: .danger)
@@ -1430,7 +1444,7 @@ struct Preflight: View {
             } else if app.telemetryClues {
               fact(
                 "Possible telemetry",
-                "The app references an identifier or activity count and an event or device check. These may be unrelated."
+                "Request code and native capabilities may be unrelated. No transmission or payload is confirmed."
               )
             }
             if app.concern || app.telemetryClues || !newAccess.isEmpty {
@@ -1450,7 +1464,7 @@ struct Preflight: View {
           }.padding(22).frame(maxWidth: .infinity, alignment: .leading).card()
         }
         Text(
-          "A match cannot prove collection or transmission. Checks include selected app metadata, the Umber Finch name in app.asar and telemetry strings in its first 16 MiB."
+          "A match cannot prove collection or transmission. Checks cover selected metadata, Electron archives and native library references. Code analysis is sampled."
         ).note().fixedSize(horizontal: false, vertical: true)
       }.frame(maxWidth: .infinity, alignment: .leading)
     }

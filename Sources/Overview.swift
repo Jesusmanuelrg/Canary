@@ -430,7 +430,7 @@ struct AppReview: View {
           Spacer()
           Button("Open in History", action: history).buttonStyle(ActionStyle())
         }
-        if recent.isEmpty { Text("No matching events in the last 7 days.").note() }
+        if recent.isEmpty { Text("No matching events in retained history.").note() }
         ForEach(recent) { e in
           let alert = e.needsAttention(includeNewAddresses: newAddressAlerts, volume: volumeAlerts)
           HStack(spacing: 10) {

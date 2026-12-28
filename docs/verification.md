@@ -1,4 +1,4 @@
-# Canary 1.8 verification notes
+# Canary 1.9 verification notes
 
 ## What the tests cover
 
@@ -10,6 +10,14 @@
 - The CLI suite uses a stand-in executable for Claude Code. It verifies the opt-out environment, not the actual behavior of a third-party service.
 - Launch fixtures exercise the bundle-check handler directly with pause, repeated notices, an external app change and an inventory refresh. Live notification timing still needs a Mac session.
 - Additional fixtures cover framework declarations, adjacent const assignments, three JavaScript APIs, quoted examples and comments. Approval checks hold a different signing team. Same-name route observations at another installation path are excluded.
+
+## Storage and pre-execution checks
+
+Tests inject temporary random keys for migration, expiry, authenticated corruption detection and reload. Real Keychain access across upgrades and login sessions still requires live testing. The regular app never starts an Endpoint Security client.
+
+[Endpoint/guard.c](../Endpoint/guard.c) is an experimental separate executable. The build compiles it and tests its decision function without enrolling, installing or running it as root. The CLI option `--export-pin /Applications/Example.app` prints a reviewed candidate’s signing hash and executable path on separate lines after static checks. Export grants no approval. An administrator must review each candidate independently. The client accepts alternating hash and exact executable path arguments for up to 256 entries. Its authorization callback compares the executable code directory hash supplied by macOS and declines changes at enrolled paths. It allows unrelated or truncated paths. This does not cover moves, separate helpers, resource-only modifications, additional architecture slices or remote settings. There is no deployed system-wide policy.
+
+A live trial requires the [Apple Endpoint Security entitlement](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.endpoint-security.client), a matching provisioning profile, signing, Full Disk Access and a controlled privileged deployment. Test approval, replacement, update recovery, permissions, timeouts and event coverage on a separate test Mac before considering distribution. The entitlements file alone grants no permission.
 
 ## Remaining release work
 

@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import SwiftUI
 
 let app = NSApplication.shared
@@ -6,7 +7,7 @@ app.setActivationPolicy(.prohibited)
 let fm = FileManager.default
 let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 defer { try? fm.removeItem(at: tmp) }
-let m = Monitor(directory: tmp, applicationRoots: [])
+let m = Monitor(directory: tmp, applicationRoots: [], testingKey: SymmetricKey(size: .bits256))
 let output = URL(fileURLWithPath: "build/preview")
 try fm.createDirectory(at: output, withIntermediateDirectories: true)
 // Paper Kite is fictional. Its icon and history exist only in this renderer.

@@ -22,7 +22,7 @@ for app in Canary "Guarded Claude" "Guarded Open"; do
 done
 cp "Start Here.txt" "$stage/"
 (cd "$stage" && zip -Xqr "$out" ./*.app "Start Here.txt")
-zip -Xq "$stage/$base-source.zip" .gitignore README.md "Start Here.txt" docs/*.md docs/*.png Sources/*.swift Tests/main.swift Tests/Integration/main.swift Tests/Render/main.swift Tests/cli.sh build.sh test.sh render.sh release.sh Info.plist Icon.swift launch/{.gitignore,Canary.mp4,build.sh,cues.json,film.js,index.html,music.py,package.json,render.cjs,verify.py} launch/assets/*.png
+zip -Xq "$stage/$base-source.zip" .gitignore README.md "Start Here.txt" docs/*.md docs/*.png Sources/*.swift Tests/main.swift Tests/Integration/main.swift Tests/Render/main.swift Tests/cli.sh Tests/benchmark.py Endpoint/{check.sh,guard.c,entitlements.plist} build.sh test.sh render.sh release.sh Info.plist Icon.swift launch/{.gitignore,Canary.mp4,build.sh,cues.json,film.js,index.html,music.py,package.json,render.cjs,verify.py} launch/assets/*.png
 for artifact in "$stage/"*.zip; do
   unzip -tq "$artifact"
   mv "$artifact" build/

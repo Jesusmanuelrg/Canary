@@ -1,0 +1,22 @@
+# Canary 1.9 detection benchmark
+
+Run `./build.sh` and then `python3 Tests/benchmark.py` on macOS. Append paths to readable app bundles to measure additional scans. The [fixture set](../Tests/benchmark.py) writes inert strings into temporary bundles and starts the Canary CLI only.
+
+## Results on one Apple silicon Mac
+
+Eight of nine synthetic requests were flagged. All eight negative examples stayed quiet. The scanner recognized a direct read, a named helper, an arrow function, immutable aliases, nested objects, an intervening statement, arrays and a literal bracket property. It missed a custom transport. Negative examples include unused helpers, unrelated fields, comments, a quoted example and an identifier length. These are small regression fixtures. They do not measure accuracy across desktop apps.
+
+| Bundle inspected without launch | Finding | Elapsed |
+| --- | --- | --- |
+| Maccy 2.7.1 | No match in selected checks | 37 ms |
+| Maccy 2.8.0 | No match in selected checks | 23 ms |
+| TextEdit | No match in selected checks | 17 ms |
+| Claude Desktop 20.3155.2 | Device-check POST code, unknown fields | 774 ms |
+
+Largest child peak resident memory was 19.9 MiB. Timings include CLI startup and may benefit from filesystem caches. Idle monitoring, large inventories and notification timing were not measured.
+
+The two [Maccy 2.7.1](https://github.com/p0deje/Maccy/releases/tag/2.7.1) and [2.8.0](https://github.com/p0deje/Maccy/releases/tag/2.8.0) release archives matched the GitHub release digests and passed local signature verification after extraction. Comparing these versions with `--check-app NEW.app OLD.app` found no new selected declarations. This is a real update comparison without a ground-truth label for telemetry.
+
+The Claude sample contained four known symbol strings in the native binding and a separate JSON POST pattern in ion-dist.asar. These are targeted signatures added after external reporting. The scan does not demonstrate autonomous discovery of the original incident. It does not show that the native functions ran, identify the POST body, prove delivery or determine server retention. No historical Claude binary was available for a blind replay.
+
+No personal logs, inspected application binaries or live payloads are included.

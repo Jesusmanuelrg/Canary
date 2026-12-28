@@ -122,3 +122,5 @@ let outside = ChangeWindow(
   ], inventoryKey: "a", now: now)!
 precondition(!outside.pairedAfterPrivacyChange && outside.comparison == nil)
 print("App identity isolation and equal-window evidence checks passed")
+let shared = Scrub.run("alex@example.org client Stage-Fox-819 project Nimbus68").0
+precondition(!shared.contains("Nimbus68") && !shared.contains("Stage-Fox") && !shared.contains("@"))

@@ -22,8 +22,9 @@ struct Package: Codable, Equatable {
   static let inlineLabel = "Device or account data in a request body"
   var requestEvidence: String? { signals?.first { $0.hasPrefix(RequestEvidence.prefix) } }
   var inlineRequest: Bool { requestEvidence != nil || signals?.contains(Self.inlineLabel) == true }
+  var devicePost: Bool { (signals ?? []).contains { $0.contains("device_check_token · POST") } }
   var telemetryClues: Bool {
-    if inlineRequest { return true }
+    if inlineRequest || devicePost { return true }
     let found = Set(signals ?? [])
     let identity =
       !found.isDisjoint(with: ["Hardware UUID", "Machine ID", "Device ID", "Keypress count"])
@@ -42,6 +43,10 @@ struct Package: Codable, Equatable {
     }
     let evidence = (signals ?? []).filter { $0 != "Umber Finch" }
     guard !evidence.isEmpty else { return "" }
+    if evidence.contains(where: { $0.contains("device_check_token") }) {
+      return evidence.joined(separator: "\n")
+        + "\nNative references and request code are separate findings. The fields sent are unknown."
+    }
     let summary =
       telemetryClues
       ? "Possible telemetry. Identifiers or activity counts appear alongside event code. The matches may be unrelated."
@@ -60,6 +65,7 @@ struct Package: Codable, Equatable {
     if marker && old?.marker != true { return true }
     if inlineRequest && old?.inlineRequest != true { return true }
     guard let old else { return false }
+    if devicePost && !old.devicePost && old.stamp.hasPrefix("7/") { return true }
     if old.team != "unavailable" && team != old.team { return true }
     let added = Set(addedAccess(over: old))
     return !added.isDisjoint(with: [
@@ -74,6 +80,7 @@ struct Package: Codable, Equatable {
   var concern: Bool { watchedBuild || marker }
   var evidence: String {
     if inlineRequest { return requestEvidence ?? Self.inlineLabel }
+    if devicePost { return "Device-check POST code found · payload unknown" }
     if watchedBuild && marker { return "Watchlisted Claude version and Umber Finch name found" }
     if watchedBuild { return "Version matches the Claude watchlist" }
     if marker { return "Umber Finch name found" }
@@ -116,6 +123,14 @@ struct Package: Codable, Equatable {
   func receipt(previous: Package?) -> String {
     var lines = [evidence]
     if !clueText.isEmpty { lines.append(clueText) }
+    if let previous, bundleID != nil, previous.bundleID == bundleID, let prior = previous.signals,
+      incomplete != true, previous.incomplete != true
+    {
+      let gone = Set(prior).subtracting(signals ?? []).sorted()
+      let remaining = Set(prior).intersection(signals ?? []).sorted()
+      if !gone.isEmpty { lines.append("No longer found  " + gone.joined(separator: ", ")) }
+      if !remaining.isEmpty { lines.append("Still present  " + remaining.joined(separator: ", ")) }
+    }
     if incomplete == true || previous?.incomplete == true {
       lines.append("Partial scan. Some metadata or archive contents could not be read.")
     }
@@ -154,7 +169,13 @@ struct Package: Codable, Equatable {
       "Declared access  "
         + ((declarations ?? []).isEmpty
           ? "None found in checked keys" : declarations!.joined(separator: ", ")))
-    lines.append("Declarations do not establish permission grants, execution or uploads.")
+    if !inlineRequest {
+      lines.append(
+        "Identifier flow  No supported link from a device read to a request body found in the sample."
+      )
+    }
+    lines.append("Execution and delivery  Unknown. This is a static check.")
+    lines.append("Enforcement  Inspection alone cannot block a launch or connection.")
     if concern || inlineRequest {
       lines.append(
         "Keep the app closed. Verify the update or block outbound connections for the app and its helpers before launch."
@@ -171,7 +192,6 @@ struct Package: Codable, Equatable {
     let root = url.appendingPathComponent("Contents")
     let info = root.appendingPathComponent("Info.plist")
     let resources = root.appendingPathComponent("Resources")
-    let archive = resources.appendingPathComponent("app.asar")
     let signature = root.appendingPathComponent("_CodeSignature/CodeResources")
     let manifest = resources.appendingPathComponent("PrivacyInfo.xcprivacy")
     let bundleRoot = url.resolvingSymlinksInPath().path + "/"
@@ -196,13 +216,15 @@ struct Package: Codable, Equatable {
     let manifests =
       [manifest]
       + frameworks.prefix(64).map { $0.appendingPathComponent("Resources/PrivacyInfo.xcprivacy") }
+    var components = Components(resources: resources, frameworks: frameworkRoot)
     let stamp =
-      "6/"
-      + ([url, info, resources, signature, archive] + manifests
+      "7/" + (components.partial ? "partial/" : "sample/")
+      + ([url, info, resources, signature] + manifests + components.files
       + ["MacOS", "PlugIns", "Frameworks", "XPCServices"].map { root.appendingPathComponent($0) })
       .map {
         let d = try? fm.attributesOfItem(atPath: $0.path)
-        return String((d?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)
+        return String((d?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) + "-"
+          + String((d?[.size] as? NSNumber)?.intValue ?? 0)
       }.joined(separator: "/")
     if let old, old.stamp == stamp { return old }
     guard let data = readMetadata(info),
@@ -285,19 +307,16 @@ struct Package: Codable, Equatable {
         incomplete = true
       }
     }
-    let archiveMatch: [String]? =
-      fm.fileExists(atPath: archive.path)
-      ? (contained(archive) ? scanArchive(archive) : nil)
-      : []
+    let archiveMatch = components.inspect(root: bundleRoot)
     let marker =
       parts.contains { $0.lowercased().contains("umber-finch") }
-      || archiveMatch?.contains("Umber Finch") == true
+      || archiveMatch.contains("Umber Finch")
     let version = (plist["CFBundleShortVersionString"] ?? plist["CFBundleVersion"] ?? "unknown")
     return Package(
       name: url.deletingPathExtension().lastPathComponent, version: String(describing: version),
       team: team, stamp: stamp, parts: parts, marker: marker,
       bundleID: plist["CFBundleIdentifier"] as? String, declarations: access.sorted(),
-      incomplete: incomplete || archiveMatch == nil, signals: archiveMatch)
+      incomplete: incomplete || components.partial, signals: archiveMatch)
   }
   static func readMetadata(_ url: URL) -> Data? {
     guard
@@ -308,46 +327,18 @@ struct Package: Codable, Equatable {
     else { return nil }
     return try? Data(contentsOf: url)
   }
-  static func scanArchive(_ url: URL) -> [String]? {
-    guard let meta = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-      meta.isRegularFile == true, meta.isSymbolicLink != true,
-      let file = try? FileHandle(forReadingFrom: url)
-    else { return nil }
-    defer { try? file.close() }
-    var tail = Data()
-    var needles = indicators.map { (Data($0.key.utf8), $0.value) }
-    let overlap = 4096
-    var found = [String]()
-    var offset = 0
-    var foundRequest = false
-    do {
-      while let chunk = try autoreleasepool(invoking: { try file.read(upToCount: 524288) }),
-        !chunk.isEmpty
-      {
-        tail.append(chunk)
-        if offset < 16 * 1024 * 1024 && !foundRequest, let hit = RequestEvidence.detect(tail) {
-          found.append(hit)
-          foundRequest = true
-        }
-        needles.removeAll { needle, label in
-          if offset >= 16 * 1024 * 1024 && label != "Umber Finch" { return true }
-          guard tail.range(of: needle) != nil else { return false }
-          found.append(label)
-          return true
-        }
-        offset += chunk.count
-        if needles.isEmpty && (offset >= 16 * 1024 * 1024 || foundRequest) { break }
-        tail = Data(tail.suffix(overlap))
-      }
-      return found.sorted()
-    } catch { return nil }
-  }
+
 }
 struct Journal: Codable {
   var entries = [Entry](), packages = [String: Package](), known = [String](), initialized = false
   var salt = Data((0..<32).map { _ in UInt8.random(in: 0...255) })
   var watch = ["Claude", "claude", "ChatGPT", "Cursor", "Codex", "codex", "T3 Code"]
   var threshold = 10
+  var retentionDays: Int?
+  var days: Int { [1, 3, 7, 30].contains(retentionDays ?? 7) ? retentionDays ?? 7 : 7 }
+  mutating func prune(now: Date = Date()) {
+    entries = retained(entries, now: now, days: days)
+  }
   var transientNetwork: Bool?
   var privacy: [String: String]?
 }
@@ -371,9 +362,7 @@ final class Monitor: ObservableObject {
   @Published var sampleTime: Date?
   @Published var page = "Live"
   var badge: ((Int) -> Void)?
-  var storage = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-    "Library/Application Support/CanaryLocal")
-  var file: URL { storage.appendingPathComponent("journal.json") }
+  private var vault: Vault?
   var meter = Meter(), session = UUID(), known = Set<String>(),
     observers = [DispatchSourceFileSystemObject]()
   var timer: Timer?, pulse: Timer?, pending: DispatchWorkItem?, process: Process?
@@ -387,18 +376,19 @@ final class Monitor: ObservableObject {
     URL(fileURLWithPath: "/Applications"),
     FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications"),
   ]
-  init(directory: URL? = nil, applicationRoots: [URL]? = nil) {
-    if let directory { storage = directory }
+  init(directory: URL? = nil, applicationRoots: [URL]? = nil, testingKey: SymmetricKey? = nil) {
     if let applicationRoots { roots = applicationRoots }
+    let storage =
+      directory
+      ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+        "Library/Application Support/CanaryLocal")
     do {
-      try FileManager.default.createDirectory(
-        at: storage, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-      if FileManager.default.fileExists(atPath: file.path) {
-        journal = try JSONDecoder().decode(Journal.self, from: Data(contentsOf: file))
-        journal.entries = retained(journal.entries)
-      }
+      let store = try Vault(folder: storage, testingKey: testingKey)
+      journal = try store.load()
+      vault = store
     } catch {
-      problem = "Cannot read journal. Recording in memory only."
+      problem =
+        "Cannot unlock or migrate history. Recording in memory only. Check Keychain and local files."
       canSave = false
     }
     if journal.watch == [
@@ -446,9 +436,9 @@ final class Monitor: ObservableObject {
       self?.scan()
     }
     pulse = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-      guard let self, !self.paused else { return }
-      if let t = self.sampleTime, Date().timeIntervalSince(t) > 45 { self.restart() }
-      let rows = retained(self.journal.entries)
+      guard let self else { return }
+      if !self.paused, let t = self.sampleTime, Date().timeIntervalSince(t) > 45 { self.restart() }
+      let rows = retained(self.journal.entries, days: self.journal.days)
       if rows.count != self.journal.entries.count {
         self.journal.entries = rows
         self.save()
@@ -458,16 +448,20 @@ final class Monitor: ObservableObject {
     restart()
     refreshNotifications()
   }
+  func setRetention(_ days: Int) {
+    guard [1, 3, 7, 30].contains(days) else { return }
+    journal.retentionDays = days
+    journal.prune()
+    save()
+  }
   func save() {
-    guard canSave else { return }
+    guard canSave, let vault else { return }
     var snapshot = journal
     snapshot.entries.removeAll { privateIDs.contains($0.id) }
     let data = snapshot
-    let path = file
     disk.async {
       do {
-        try JSONEncoder().encode(data).write(to: path, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+        try vault.store(data)
         DispatchQueue.main.async {
           if self.problem == "Journal write failed. Check free disk space." { self.problem = "" }
         }
@@ -497,7 +491,7 @@ final class Monitor: ObservableObject {
   }
   func notify(_ entries: [Entry]) {
     guard !entries.isEmpty else { return }
-    journal.entries = retained(Array(entries.reversed()) + journal.entries)
+    journal.entries = retained(Array(entries.reversed()) + journal.entries, days: journal.days)
     if journal.transientNetwork == true {
       let liveIDs = Set(journal.entries.map(\.id))
       privateIDs.formIntersection(liveIDs)
@@ -621,7 +615,7 @@ final class Monitor: ObservableObject {
       let priority = p.requiresReview(after: old)
       if let old, !priority, old.version == p.version, old.team == p.team, old.parts == p.parts,
         old.marker == p.marker,
-        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix("6/")
+        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix("7/")
       {
         continue
       }
@@ -650,7 +644,7 @@ final class Monitor: ObservableObject {
           detail += " · Previous request pattern no longer found"
         }
         if clues { detail += " · " + p.clueText }
-        if priority && !p.inlineRequest && !flagged && !p.marker {
+        if priority && !p.inlineRequest && !flagged && !p.marker && !p.devicePost {
           detail +=
             signer
             ? " · Verify the publisher before opening."

@@ -138,6 +138,7 @@ struct LaunchGuard {
   func dryRun() -> Int32 {
     let (result, app, _) = inspect(approval: nil)
     if let app { print(app.receipt(previous: nil)) }
+    if case .stop(let reason) = result { print("Would hold  " + reason) }
     print("Dry run only. No launch or approval.", result)
     switch result {
     case .open: return 0

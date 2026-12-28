@@ -1,12 +1,13 @@
 import Foundation
 
 // Small, deliberately restrictive JavaScript recognizer. Never executes inspected text.
-// Match a direct read or an adjacent immutable binding in the actual body expression.
+// Only connect a source to a request when its value reaches a supported body expression.
 enum RequestEvidence {
   static let prefix = "Request pattern: "
   static let reads = [
     "machineIdSync": "machine ID", "hostname": "computer name",
-    "userInfo": "account name",
+    "userInfo": "account name", "readMacPlatformUuid": "Mac hardware UUID",
+    "currentInputAgeMs": "time since input", "listTcpListeners": "listening TCP ports",
   ]
   private static let tokens = try! NSRegularExpression(
     pattern:
@@ -35,7 +36,7 @@ enum RequestEvidence {
   private static func parse(_ text: String) -> String? {
     let ns = text as NSString
     var statement = [String]()
-    var previous = [String]()
+    var flow = FlowState()
     var result: String?
     tokens.enumerateMatches(in: text, range: NSRange(location: 0, length: ns.length)) {
       match, _, stop in
@@ -44,19 +45,33 @@ enum RequestEvidence {
       if first == 47 && match.range.length > 1 { return }
       var word = match.range.length > 80 ? "?" : ns.substring(with: match.range)
       if [34, 39, 96].contains(first) {
-        word = ["'body'", "\"body\""].contains(word) ? "body" : "#literal"
+        let literal = String(word.dropFirst().dropLast())
+        if statement.last == "[", reads[literal] != nil {
+          word = "#property:" + literal
+        } else {
+          word = literal == "body" ? "body" : "#literal"
+        }
       }
-      if word == ";" || word == "\0" {
-        previous = word == ";" ? statement : []
+      if word == "\0" || statement.count >= 256 {
+        statement = []
+        flow = FlowState()
+        return
+      }
+      if word == ";" {
+        if statement.contains("function"), statement.contains("return"), statement.last == ")" {
+          return
+        }
+        flow.record(statement)
         statement = []
         return
       }
-      if statement.count >= 256 {
-        statement.removeFirst(128)
-        previous = []
-      }
       statement.append(word)
-      if word == ")", let hit = matchCall(statement, previous) {
+      if word == "}", statement.contains("function"), statement.contains("return") {
+        flow.record(statement)
+        statement = []
+        return
+      }
+      if word == ")", let hit = flow.request(statement) {
         result = hit
         stop.pointee = true
       }
@@ -68,60 +83,98 @@ enum RequestEvidence {
     guard (3...8).contains(value.count) else { return nil }
     var v = Array(value)
     if v.count >= 5 && v[1] == "." { v.removeFirst(2) }
+    if v.count >= 6 && v[1] == "[" && v[2].hasPrefix("#property:") && v[3] == "]" {
+      v = [String(v[2].dropFirst(10))] + Array(v.dropFirst(4))
+    }
     guard let key = v.first, let kind = reads[key] else { return nil }
     let tail = key == "userInfo" ? ["(", ")", ".", "username"] : ["(", ")"]
     return v.dropFirst().elementsEqual(tail) ? kind : nil
   }
-  private static func matchCall(_ s: [String], _ previous: [String]) -> String? {
-    guard let i = s.lastIndex(where: { $0 == "fetch" || $0 == "sendBeacon" || $0 == "axios" }),
-      s.count - i >= 7
-    else { return nil }
-    let api = s[i]
-    var body = s[(i + 1)..<s.count - 1]
-    if api == "axios" {
-      guard body.starts(with: [".", "post"]) else { return nil }
-      body = body.dropFirst(2)
+  private struct FlowState {
+    var values = [String: String]()
+    var functions = [String: String]()
+
+    mutating func record(_ s: [String]) {
+      guard !s.isEmpty else { return }
+      if let i = s.lastIndex(of: "function"), s.count - i >= 8,
+        s[(i + 2)...].starts(with: ["(", ")", "{", "return"]), s.last == "}"
+      {
+        functions[s[i + 1]] = resolve(s[(i + 6)...].dropLast())
+      } else if s.count >= 4, s[0] == "const", s[2] == "=" {
+        let rhs = s.dropFirst(3)
+        if rhs.starts(with: ["(", ")", "=", ">"]) {
+          functions[s[1]] = resolve(rhs.dropFirst(4))
+        } else {
+          values[s[1]] = resolve(rhs)
+        }
+      } else if s.contains("{") || s.contains("}") || s.contains("=") || s.contains("function") {
+        self = FlowState()
+      }
     }
-    guard body.first == "(", let comma = body.firstIndex(of: ","),
-      comma - body.startIndex == 2
-    else { return nil }
-    body = body[(comma + 1)...]
-    if api == "fetch" {
-      guard body.first == "{", body.last == "}", let field = body.firstIndex(of: "body"),
-        field > body.startIndex, ["{", ","].contains(s[field - 1]),
-        body[field...].starts(with: ["body", ":"])
+
+    // Only immutable bindings, zero-argument returns and literal containers propagate.
+    func resolve(_ expr: ArraySlice<String>, depth: Int = 0) -> String? {
+      guard let first = expr.first, depth < 8 else { return nil }
+      if let label = RequestEvidence.source(expr) { return label }
+      if expr.count == 1 { return values[first] }
+      if expr.count == 3 && expr.suffix(2).elementsEqual(["(", ")"]) { return functions[first] }
+      if expr.starts(with: ["JSON", ".", "stringify", "("]), expr.last == ")" {
+        return resolve(expr.dropFirst(4).dropLast(), depth: depth + 1)
+      }
+      if first == "(", expr.last == ")" {
+        return resolve(expr.dropFirst().dropLast(), depth: depth + 1)
+      }
+      guard (first == "{" && expr.last == "}") || (first == "[" && expr.last == "]") else {
+        return nil
+      }
+      for field in split(expr.dropFirst().dropLast()) {
+        let value = field.dropFirst().first == ":" ? field.dropFirst(2) : field
+        if let label = resolve(value, depth: depth + 1) { return label }
+      }
+      return nil
+    }
+
+    func split(_ input: ArraySlice<String>) -> [ArraySlice<String>] {
+      var level = 0
+      var start = input.startIndex
+      var parts = [ArraySlice<String>]()
+      for i in input.indices {
+        switch input[i] {
+        case "{", "[", "(": level += 1
+        case "}", "]", ")": level -= 1
+        case "," where level == 0:
+          parts.append(input[start..<i])
+          start = i + 1
+        default: break
+        }
+        if level < 0 { return [] }
+      }
+      guard level == 0 else { return [] }
+      parts.append(input[start...])
+      return parts
+    }
+
+    func request(_ s: [String]) -> String? {
+      guard let i = s.lastIndex(where: { $0 == "fetch" || $0 == "sendBeacon" || $0 == "axios" }),
+        i == 0 || s[i - 1] != "." || s[i] == "sendBeacon"
       else { return nil }
-      body = body.dropLast()[(field + 2)...]
-    }
-    if body.starts(with: ["JSON", ".", "stringify", "("]), body.last == ")" {
-      body = body.dropFirst(4).dropLast()
-    } else if api == "fetch" {
-      return nil
-    }
-    let binding = previous
-    let endpoint = api == "axios" ? "axios.post" : api
-    var variable: String?
-    var bound: String?
-    if let k = binding.lastIndex(of: "const"), binding.count - k >= 6, binding[k + 2] == "=" {
-      variable = binding[k + 1]
-      bound = source(binding[(k + 3)...])
-    }
-    if body.first != "{" {
-      if body.count == 1, body.first == variable, let bound {
-        return prefix + bound + " in " + endpoint
+      var call = s.dropFirst(i + 1).dropLast()
+      if s[i] == "axios" {
+        guard call.starts(with: [".", "post"]) else { return nil }
+        call = call.dropFirst(2)
       }
-      return nil
-    }
-    guard body.last == "}" else { return nil }
-    let fields = body.dropFirst().dropLast()
-    guard !fields.contains("{"), !fields.contains("["), !fields.contains("=") else { return nil }
-    for field in fields.split(separator: ",") {
-      let value = field.count >= 3 && field.dropFirst().first == ":" ? field.dropFirst(2) : field
-      if let kind = source(value) { return prefix + kind + " in " + endpoint }
-      if value.count == 1, value.first == variable, let bound {
-        return prefix + bound + " in " + endpoint
+      guard call.first == "(" else { return nil }
+      let args = split(call.dropFirst())
+      guard args.count >= 2 else { return nil }
+      var body = args[1]
+      if s[i] == "fetch" {
+        guard body.first == "{", body.last == "}" else { return nil }
+        let fields = split(body.dropFirst().dropLast()).filter { $0.starts(with: ["body", ":"]) }
+        guard fields.count == 1 else { return nil }
+        body = fields[0].dropFirst(2)
       }
+      guard let kind = resolve(body) else { return nil }
+      return RequestEvidence.prefix + kind + " in " + (s[i] == "axios" ? "axios.post" : s[i])
     }
-    return nil
   }
 }

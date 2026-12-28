@@ -87,8 +87,8 @@ struct Entry: Codable, Identifiable {
   var inventoryKey: String?
   var observedKey: String?
 }
-func retained(_ rows: [Entry], now: Date = Date()) -> [Entry] {
-  let live = rows.filter { now.timeIntervalSince($0.date) < 7 * 86400 }
+func retained(_ rows: [Entry], now: Date = Date(), days: Int = 7) -> [Entry] {
+  let live = rows.filter { now.timeIntervalSince($0.date) < Double(days) * 86400 }
   guard live.count > 2000 else { return live }
   var reserved = live.lazy.filter { $0.inventoryKey != nil }.prefix(256).count
   var capacity = 2000
@@ -133,6 +133,10 @@ enum Scrub {
     (
       "TOKEN",
       #"(?i)\b(?:bearer\s+\S+|(?:AIza|glpat-|npm_|pypi-|hf_|rk_live_|sk_live_|sk_test_|ASIA|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9._-]{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)"#
+    ),
+    (
+      "CONTEXT",
+      #"(?i)["']?\b(?:client|project|workspace|tenant|organization|repository|repo|team|customer)(?:[_-]?(?:name|id))?["']?(?:\s*[:=]\s*|[ \t]+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[\w./@+-]+)"#
     ),
     (
       "DEVICE",

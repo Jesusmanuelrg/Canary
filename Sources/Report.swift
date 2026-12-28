@@ -106,6 +106,19 @@ struct Finch {
     if !relevant.isEmpty { return "Earlier watchlisted versions found" }
     return files == 0 ? "Earlier versions unknown" : "No listed version found in these logs"
   }
+  func components(_ p: Package?) -> String {
+    guard let p, let signals = p.signals, p.stamp.hasPrefix("7/") else {
+      return "No current component scan."
+    }
+    let relevant = signals.filter {
+      $0.contains(".node ·") || $0.contains("device_check_token")
+        || $0.contains("switch identifier")
+    }
+    let summary =
+      relevant.isEmpty
+      ? "No selected binding or endpoint references found." : relevant.joined(separator: "\n")
+    return (p.incomplete == true ? "Partial scan. " : "") + summary
+  }
   func text(_ p: Package?, _ flag: String) -> String {
     let list =
       timeline.isEmpty ? "No matching launch records available." : timeline.joined(separator: "\n")
@@ -118,6 +131,10 @@ struct Finch {
       Last inventory    \(p?.version ?? "Unavailable")
       Name marker    \(p.map{$0.marker ? "Matched":"No match recorded"} ?? "Unknown")
       Cached switch    \(flag) · current cache cannot establish a past setting
+
+      Installed code references
+      \(components(p))
+      A native capability and a request in a separate archive do not establish which fields were sent.
 
       Launch history · local time
       \(list)
@@ -296,7 +313,15 @@ struct ReportView: View {
                 "Cached switch", flag,
                 "The last local setting does not tell us whether the check was enabled earlier.")
               Rule()
-              fact("Data sent", "Unknown", r.trace)
+              fact(
+                "Code references",
+                current?.devicePost == true ? "Device-check POST found" : "Installed components",
+                r.components(current))
+              Rule()
+              fact(
+                "Data sent", "Unknown",
+                "The fields in a request cannot be inferred from separate native functions. "
+                  + r.trace)
             }.card()
             Text("Watchlisted versions in updater logs").font(.headline)
             if r.timeline.isEmpty {

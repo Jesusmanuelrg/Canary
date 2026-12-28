@@ -101,6 +101,23 @@ final class Delegate: NSObject, NSWindowDelegate, NSApplicationDelegate,
     withCompletionHandler finish: @escaping (UNNotificationPresentationOptions) -> Void
   ) { finish([.banner]) }
 }
+if CommandLine.arguments.dropFirst().first == "--export-pin" {
+  guard CommandLine.arguments.count == 3 else { exit(2) }
+  let target = LaunchGuard(url: URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
+  let inspection = target.inspect(approval: nil)
+  guard target.url.path.hasPrefix("/Applications/"), inspection.decision == .review,
+    let hash = inspection.hash, hash.count == 20,
+    let executable = Bundle(url: target.url)?.executableURL?.resolvingSymlinksInPath(),
+    executable.path.hasPrefix(target.url.path + "/Contents/MacOS/"),
+    !executable.path.contains("\n"), target.signature() == hash
+  else {
+    fputs("No pin exported. Check location, signature and guard findings.\n", stderr)
+    exit(2)
+  }
+  print(hash.map { String(format: "%02x", $0) }.joined())
+  print(executable.path)
+  exit(0)
+}
 if CommandLine.arguments.dropFirst().first == "--audit-guard" {
   guard CommandLine.arguments.count <= 3 else { exit(2) }
   let guardApp =
