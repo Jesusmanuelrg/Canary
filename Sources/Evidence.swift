@@ -69,12 +69,26 @@ enum RequestEvidence {
       }
       statement.append(word)
       if word == "}", statement.first == "function",
-        statement.filter({ $0 == "{" }).count == statement.filter({ $0 == "}" }).count {
+        statement.filter({ $0 == "{" }).count == statement.filter({ $0 == "}" }).count
+      {
         if statement.count > 3 && statement[3] == ")" { flow.record(statement) }
         statement = []
         return
       }
-      if word == ")" { result.formUnion(flow.requests(statement)) }
+      if word == ")" {
+        let found = flow.requests(statement)
+        result.formUnion(found)
+        if !found.isEmpty, statement.starts(with: ["if", "("]),
+          let end = statement.firstIndex(of: "{"), end > 4,
+          statement[end - 1] == ")",
+          statement[2..<end].contains(where: {
+            ["getBooleanValue", "isFeatureEnabled", "checkGate", "getBoolean", "variation"]
+              .contains($0)
+          })
+        {
+          result.insert("Feature check around request · activation and remote control unknown")
+        }
+      }
     }
     return result
   }

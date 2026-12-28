@@ -68,3 +68,11 @@ printf '#include <unistd.h>\nint main(void){ char b[256];return gethostname(b,25
 "$bin" --check-app "$work/Probe.app" > "$work/out"
 grep -q 'Native import · computer name (gethostname)' "$work/out"
 echo 'Native import recognized without executing the fixture or triggering a blocking finding'
+printf '%s' 'export function read(){return os.hostname()}' > "$app/Resources/source.mjs"
+printf '%s' "import {read as v} from './source.mjs'; axios.post(endpoint,{x:v()})" > "$app/Resources/destination.js"
+status=0
+"$bin" --check-app "$work/Unlisted.app" > "$work/out" || status=$?
+test "$status" = 1
+grep -q 'source.mjs → destination.js' "$work/out"
+if grep -q 'No supported link' "$work/out"; then exit 1; fi
+echo 'Cross-file request evidence appears consistently in the CLI report'

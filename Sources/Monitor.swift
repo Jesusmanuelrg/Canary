@@ -11,6 +11,11 @@ struct Package: Codable, Equatable {
   var declarations: [String]?
   var incomplete: Bool?
   var signals: [String]?
+  var componentHashes: [String: String]?
+  func changedBinaries(_ old: Package?) -> [String] {
+    guard let previous = old?.componentHashes, let current = componentHashes else { return [] }
+    return current.keys.filter { previous[$0] != nil && previous[$0] != current[$0] }.sorted()
+  }
   static let indicators = [
     "umber-finch": "Umber Finch", "device_check_token": "Device check endpoint",
     "IOPlatformUUID": "Hardware UUID", "machineIdSync": "Machine ID", "device_id": "Device ID",
@@ -23,8 +28,11 @@ struct Package: Codable, Equatable {
   var requestEvidence: String? { signals?.first { $0.hasPrefix(RequestEvidence.prefix) } }
   var inlineRequest: Bool { requestEvidence != nil || signals?.contains(Self.inlineLabel) == true }
   var devicePost: Bool { (signals ?? []).contains { $0.contains("device_check_token · POST") } }
+  var linkedModule: Bool { (signals ?? []).contains { $0.hasPrefix(ModuleEvidence.prefix) } }
   var telemetryClues: Bool {
-    if inlineRequest || devicePost { return true }
+    if inlineRequest || devicePost || linkedModule {
+      return true
+    }
     let found = Set(signals ?? [])
     let identity =
       !found.isDisjoint(with: ["Hardware UUID", "Machine ID", "Device ID", "Keypress count"])
@@ -43,6 +51,10 @@ struct Package: Codable, Equatable {
     }
     let evidence = (signals ?? []).filter { $0 != "Umber Finch" }
     guard !evidence.isEmpty else { return "" }
+    if linkedModule {
+      return evidence.joined(separator: "\n")
+        + "\nA supported import appears to supply a request body. Execution is unknown."
+    }
     if evidence.contains(where: { $0.contains("device_check_token") }) {
       return evidence.joined(separator: "\n")
         + "\nNative references and request code are separate findings. The fields sent are unknown."
@@ -64,7 +76,7 @@ struct Package: Codable, Equatable {
     if watchedBuild && (old?.watchedBuild != true || old?.version != version) { return true }
     if marker && old?.marker != true { return true }
     if inlineRequest && old?.inlineRequest != true { return true }
-    if let old, old.stamp.hasPrefix("8/"), inlineRequest,
+    if let old, old.stamp.hasPrefix("9/"), inlineRequest,
       !(signals ?? []).filter({ $0.hasPrefix(RequestEvidence.prefix) }).allSatisfy({
         old.signals?.contains($0) == true
       })
@@ -72,7 +84,7 @@ struct Package: Codable, Equatable {
       return true
     }
     guard let old else { return false }
-    if devicePost && !old.devicePost && old.stamp.hasPrefix("8/") { return true }
+    if devicePost && !old.devicePost && old.stamp.hasPrefix("9/") { return true }
     if old.team != "unavailable" && team != old.team { return true }
     let added = Set(addedAccess(over: old))
     return !added.isDisjoint(with: [
@@ -142,6 +154,8 @@ struct Package: Codable, Equatable {
       lines.append("Partial scan. Some metadata or archive contents could not be read.")
     }
     if let previous, previous.bundleID != nil, previous.bundleID == bundleID {
+      let modified = changedBinaries(previous)
+      if !modified.isEmpty { lines.append("Changed contents  " + modified.joined(separator: ", ")) }
       if let baseline = previous.signals {
         let added = Set(signals ?? []).subtracting(baseline).sorted()
         if !added.isEmpty { lines.append("New code references  " + added.joined(separator: ", ")) }
@@ -176,7 +190,7 @@ struct Package: Codable, Equatable {
       "Declared access  "
         + ((declarations ?? []).isEmpty
           ? "None found in checked keys" : declarations!.joined(separator: ", ")))
-    if !inlineRequest {
+    if !inlineRequest && !linkedModule {
       lines.append(
         "Identifier flow  No supported link from a device read to a request body found in the sample."
       )
@@ -234,7 +248,7 @@ struct Package: Codable, Equatable {
     }
     var components = Components(resources: resources, frameworks: frameworkRoot)
     let stamp =
-      "8/" + (components.partial ? "partial/" : "sample/")
+      "9/" + (components.partial ? "partial/" : "sample/")
       + ([url, info, resources, signature] + manifests + components.files
       + [executable].compactMap { $0 }
       + ["MacOS", "PlugIns", "Frameworks", "XPCServices"].map { root.appendingPathComponent($0) })
@@ -322,6 +336,10 @@ struct Package: Codable, Equatable {
     }
     let archiveMatch =
       components.inspect(root: bundleRoot) + (executable.map(NativeImports.inspect) ?? [])
+    var hashes = components.hashes
+    if let cdhash = (details as? [String: Any])?[kSecCodeInfoUnique as String] as? Data {
+      hashes["Signed code directory"] = cdhash.base64EncodedString()
+    }
     let marker =
       parts.contains { $0.lowercased().contains("umber-finch") }
       || archiveMatch.contains("Umber Finch")
@@ -330,7 +348,8 @@ struct Package: Codable, Equatable {
       name: url.deletingPathExtension().lastPathComponent, version: String(describing: version),
       team: team, stamp: stamp, parts: parts, marker: marker,
       bundleID: plist["CFBundleIdentifier"] as? String, declarations: access.sorted(),
-      incomplete: incomplete || components.partial, signals: archiveMatch)
+      incomplete: incomplete || components.partial, signals: archiveMatch,
+      componentHashes: hashes)
   }
   static func readMetadata(_ url: URL) -> Data? {
     guard
@@ -629,7 +648,7 @@ final class Monitor: ObservableObject {
       let priority = p.requiresReview(after: old)
       if let old, !priority, old.version == p.version, old.team == p.team, old.parts == p.parts,
         old.marker == p.marker,
-        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix("8/")
+        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix("9/")
       {
         continue
       }
@@ -649,6 +668,10 @@ final class Monitor: ObservableObject {
         if signer { detail += " (was \(old!.team))" }
         if !added.isEmpty {
           detail += " · +\(added.count) components: " + added.prefix(5).joined(separator: ", ")
+        }
+        let modified = p.changedBinaries(old)
+        if !modified.isEmpty {
+          detail += " · Changed contents: " + modified.prefix(4).joined(separator: ", ")
         }
         if missing > 0 { detail += " · Removed components: " + String(missing) }
         if !removedAccess.isEmpty && p.incomplete != true {
@@ -860,15 +883,17 @@ final class Monitor: ObservableObject {
           transfers[k] = ((prev?.0 ?? 0) + max(0, delta), (prev?.1 ?? 0) + received)
         }
       }
+      let observedAt = Date()
+      let observed = identities["\(f.pid) \(f.name)"]?.2
+      let id = alias((observed.map { $0 + "|" } ?? "") + f.route, key: key)
       if primed && delta >= Int64(journal.threshold) * 1_048_576 && watches(f.name) {
         entries.append(
           Entry(
-            kind: "Large upload", app: f.name,
-            detail: "\(delta / 1_048_576) MiB sent · \(maskedPeer(f)) · port \(f.port)", alert: true
+            date: observedAt, kind: "Large upload", app: f.name,
+            detail: "\(delta / 1_048_576) MiB sent · \(maskedPeer(f)) · port \(f.port)",
+            alert: true, observedKey: observed, routeKey: id
           ))
       }
-      let observed = identities["\(f.pid) \(f.name)"]?.2
-      let id = alias((observed.map { $0 + "|" } ?? "") + f.route, key: key)
       if journal.transientNetwork == true {
         if privateRoutes.count > 12000 { privateRoutes.removeAll() }
         guard !known.contains(id), privateRoutes.insert(id).inserted else { continue }
@@ -879,9 +904,9 @@ final class Monitor: ObservableObject {
       let warn = watches(f.name) && (!first || hadBaseline)
       entries.append(
         Entry(
-          kind: "New peer", app: f.name,
+          date: observedAt, kind: "New peer", app: f.name,
           detail: "\(maskedPeer(f)) · \(f.transport.uppercased()) / \(f.port) · \(f.service)",
-          alert: warn, observedKey: observed))
+          alert: warn, observedKey: observed, routeKey: id))
     }
     if journal.known.count > 12000 {
       journal.known = Array(journal.known.suffix(10000))

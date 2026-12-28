@@ -413,3 +413,22 @@ let nativeFile = tmp.appendingPathComponent("probe")
 try Data("unrelated _gethostname".utf8).write(to: nativeFile)
 precondition(NativeImports.inspect(nativeFile).isEmpty)
 print("Renamed wrapper, multiple fields, argument isolation and native string control passed")
+
+let upstream = "export function value(){return os.hostname()}"
+let downstream = "import {value as v} from './one.mjs'; axios.post(endpoint,{x:v()})"
+let modules = ["one.mjs": upstream, "two.js": downstream]
+precondition(ModuleEvidence.inspect(modules).count == 1)
+precondition(ModuleEvidence.inspect(["wrong.js": upstream, "two.js": downstream]).isEmpty)
+precondition(
+  ModuleEvidence.inspect([
+    "one.mjs": upstream, "two.js": downstream.replacingOccurrences(of: "v()", with: "42"),
+  ]).isEmpty)
+let gated = RequestEvidence.findings(
+  Data(#"if(flags.isFeatureEnabled("arbitrary")){axios.post(endpoint,{id:os.hostname()})}"#.utf8))
+precondition(gated.contains { $0.hasPrefix("Feature check") })
+precondition(
+  !RequestEvidence.findings(
+    Data(#"flags.checkGate("x"); axios.post(endpoint,{id:os.hostname()})"#.utf8)
+  ).contains { $0.hasPrefix("Feature check") })
+precondition(!removed.changedBinaries(multi).isEmpty)
+print("Sibling module resolution, feature checks and changed component hashes passed")

@@ -20,3 +20,9 @@ The two [Maccy 2.7.1](https://github.com/p0deje/Maccy/releases/tag/2.7.1) and [2
 The Claude sample contained four known symbol strings in the native binding and a separate JSON POST pattern in ion-dist.asar. These are targeted signatures added after external reporting. The scan does not demonstrate autonomous discovery of the original incident. It does not show that the native functions ran, identify the POST body, prove delivery or determine server retention. No historical Claude binary was available for a blind replay.
 
 No personal logs, inspected application binaries or live payloads are included.
+
+## 1.11 check without known product indicators
+
+Run `./Tests/blind.sh /path/to/older.app /path/to/newer.app` to compile a disposable scanner that substitutes inert markers for the two Claude watchlist versions, component name, switch identifier, device-check endpoint and four reported binding names. It scans each argument independently. It uses standard OS APIs and generic identifier and event references. It runs only the test scanner. The input apps stay closed.
+
+With these lookups disabled, the scanner flagged 8 of 9 synthetic flows and none of the 8 controls. The custom transport was missed. Maccy 2.7.1 and 2.8.0 produced no watchlist or telemetry warning. Claude Desktop 20.3155.2 produced a generic possible-telemetry finding. It did not establish the presence of Umber Finch, any particular request payload, or a reason to block that release. These samples were already familiar to the developer. This is a rule-removal experiment, not an independent blind evaluation. There is still no historical affected Claude build in the test set.

@@ -124,3 +124,22 @@ precondition(!outside.pairedAfterPrivacyChange && outside.comparison == nil)
 print("App identity isolation and equal-window evidence checks passed")
 let shared = Scrub.run("alex@example.org client Stage-Fox-819 project Nimbus68").0
 precondition(!shared.contains("Nimbus68") && !shared.contains("Stage-Fox") && !shared.contains("@"))
+
+func routeEvent(_ kind: String, _ seconds: Double, _ route: String) -> Entry {
+  var item = observed(kind, seconds, "a")
+  item.routeKey = route
+  return item
+}
+let sameRoute = ChangeWindow(
+  events: [
+    routeEvent("Large upload", 710, "r"), routeEvent("Large upload", 110, "other"),
+    routeEvent("Large upload", 105, "r"), routeEvent("New peer", 100, "r"),
+    routeEvent("Large upload", 90, "r"), updated,
+  ], inventoryKey: "a", now: now)!
+precondition(sameRoute.matchedUploads == 1)
+let simultaneous = ChangeWindow(
+  events: [
+    routeEvent("Large upload", 10, "new"), routeEvent("New peer", 10, "new"), updated,
+  ],
+  inventoryKey: "a", now: now)!
+precondition(simultaneous.matchedUploads == 1)

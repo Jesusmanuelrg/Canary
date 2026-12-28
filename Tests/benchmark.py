@@ -1,4 +1,5 @@
 """Run offline against the built CLI. No inspected app is launched."""
+import os
 import pathlib
 import plistlib
 import resource
@@ -8,7 +9,7 @@ import tempfile
 import time
 
 root = pathlib.Path(__file__).resolve().parents[1]
-binary = root / "build/Canary.app/Contents/MacOS/Canary"
+binary = os.environ.get("CANARY_TEST_BINARY", root / "build/Canary.app/Contents/MacOS/Canary")
 
 positives = {
     "direct": "fetch(u,{body:JSON.stringify({d:os.hostname()})})",

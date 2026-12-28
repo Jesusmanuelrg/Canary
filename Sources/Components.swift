@@ -1,6 +1,9 @@
+import CryptoKit
 import Foundation
 
 struct Components {
+  private var modules = [String: String]()
+  private(set) var hashes = [String: String]()
   private(set) var files = [URL]()
   private(set) var partial = false
   private static let capabilities = [
@@ -22,9 +25,10 @@ struct Components {
     }
     let entries = list(resources)
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
+    let scripts = entries.filter { ["js", "mjs"].contains($0.pathExtension) }
     let archives = entries.filter { $0.pathExtension == "asar" }
     partial = archives.count > 16
-    files = Array(archives.prefix(16))
+    files = Array(archives.prefix(16)) + Array(scripts.prefix(16))
     let libraries =
       list(frameworks)
       .filter { $0.pathExtension == "dylib" }
@@ -78,11 +82,16 @@ struct Components {
       }
       defer { try? stream.close() }
       remaining -= size
-      let archive = file.pathExtension == "asar"
+      let script = ["js", "mjs"].contains(file.pathExtension)
+      let archive = script || file.pathExtension == "asar"
       let label =
         file.lastPathComponent.range(of: #"^[a-zA-Z0-9._-]{1,80}$"#, options: .regularExpression)
           == nil ? "component" : file.lastPathComponent
       let main = label == "app.asar"
+      if !archive {
+        for item in NativeImports.inspect(file) { evidence.insert(label + " · " + item) }
+      }
+      var hash = SHA256()
       var needles = archive ? Package.indicators : Self.capabilities
       if archive { needles["4002574122"] = "Known device-check switch identifier" }
       var tail = Data()
@@ -99,6 +108,11 @@ struct Components {
             break
           }
           autoreleasepool {
+            if script && size <= 65536 && offset == 0 && chunk.count == size && label != "component"
+            {
+              modules[label] = String(data: chunk, encoding: .utf8)
+            }
+            hash.update(data: chunk)
             tail.append(chunk)
             let sample = offset < 16 * 1024 * 1024
             if archive && sample && requests.count < 16 {
@@ -137,10 +151,15 @@ struct Components {
             offset += chunk.count
             tail = Data(tail.suffix(4096))
           }
-          if !archive && needles.isEmpty { break }
+        }
+        if offset == size {
+          let path = file.resolvingSymlinksInPath().path.dropFirst(root.count)
+          let id = SHA256.hash(data: Data(path.utf8)).prefix(5).map { String(format: "%02x", $0) }
+            .joined()
+          hashes[label + " (" + id + ")"] = Data(hash.finalize()).base64EncodedString()
         }
       } catch { partial = true }
     }
-    return evidence.sorted()
+    return evidence.sorted() + ModuleEvidence.inspect(modules)
   }
 }

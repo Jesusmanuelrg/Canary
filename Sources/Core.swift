@@ -86,6 +86,7 @@ struct Entry: Codable, Identifiable {
   let kind: String, app: String, detail: String, alert: Bool
   var inventoryKey: String?
   var observedKey: String?
+  var routeKey: String?
 }
 func retained(_ rows: [Entry], now: Date = Date(), days: Int = 7) -> [Entry] {
   let live = rows.filter { now.timeIntervalSince($0.date) < Double(days) * 86400 }
@@ -253,6 +254,7 @@ struct ChangeWindow {
   let routes: Int, spikes: Int
   let comparison: (minutes: Int, before: Int, after: Int)?
   let pairedAfterPrivacyChange: Bool
+  let matchedUploads: Int
 
   init?(events: [Entry], inventoryKey: String, now: Date = Date()) {
     let changes: Set<String> = [
@@ -272,12 +274,18 @@ struct ChangeWindow {
     var lastRoute: Date?
     var lastSpike: Date?
     var paired = false
+    var firstSeen = [String: Date]()
+    var uploads = [(String, Date)]()
     var validBaseline = change.kind != "Installed"
     for event in events {
       let delta = event.date.timeIntervalSince(change.date)
       guard event.date <= now, delta != 0 else { continue }
       if delta < 0 && delta >= -span && same(event) { validBaseline = false }
       guard event.observedKey == inventoryKey else { continue }
+      if delta > 0, delta <= span, let route = event.routeKey {
+        if event.kind == "New peer" { firstSeen[route] = event.date }
+        if event.kind == "Large upload" { uploads.append((route, event.date)) }
+      }
       guard event.kind == "New peer" || event.kind == "Volume spike" else { continue }
       if delta < 0 {
         if delta >= -span && event.kind == "New peer" { before += 1 }
@@ -297,6 +305,11 @@ struct ChangeWindow {
         paired = true
       }
     }
+    matchedUploads =
+      uploads.filter { route, date in
+        guard let seen = firstSeen[route] else { return false }
+        return (0...600).contains(date.timeIntervalSince(seen))
+      }.count
     self.routes = routes
     self.spikes = spikes
     comparison =
@@ -316,7 +329,11 @@ struct ChangeWindow {
         "The new route count was \(comparison.before) before the change and \(comparison.after) after, measured over \(comparison.minutes) minutes each. Sampling gaps can affect counts."
       )
     }
-    if pairedAfterPrivacyChange {
+    if matchedUploads > 0 {
+      lines.append(
+        "Large uploads on a newly observed route within ten minutes of first seeing it: \(matchedUploads). Same installation, address, port and protocol. The payload and reason are unknown."
+      )
+    } else if pairedAfterPrivacyChange {
       lines.append(
         "A new route and a spike occurred within ten minutes of each other after this privacy change. Check for an upload or sync. The payload is unknown."
       )
