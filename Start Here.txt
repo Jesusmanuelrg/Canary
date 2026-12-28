@@ -1,0 +1,35 @@
+CANARY   /   macOS 14+ · Apple silicon · local test build
+
+No AI model, API key, account or subscription is required.
+
+For everyday monitoring
+Open Canary.app and click the bird in your menu bar. Let the first scan finish.
+Open Apps, then Recent changes. A quiet item is recorded without interrupting you.
+Turn on Open at login in Settings if you want monitoring after a restart.
+Closing the window keeps the monitor running. Press Command-Q to quit.
+
+With Canary running, open apps normally. It checks bundles reported by macOS
+at launch. Check History for changes. These checks cannot delay a launch and
+may finish after the app starts. Some launches are invisible to Canary.
+
+For a decision before opening
+Use Guarded Open.app to choose a signed application. For Claude Desktop installed
+in /Applications, you can use Guarded Claude.app directly. Put either shortcut
+in your Dock. You can use the shortcuts while the monitor is closed.
+
+The first time, review the publisher, declarations and code references. If you
+approve the build and macOS opens it, the shortcut remembers the approval.
+Changed builds need review. Some findings stop the launch automatically.
+
+Opening an app from its regular icon, a link or a login item bypasses these checks.
+Canary cannot inspect encrypted requests or prevent an already running app from
+connecting. A match can involve unused code. A quiet report is no safety guarantee.
+
+Try it without launching another app
+In Canary, choose Tools, Check an app, then Try example. To try automatic masking,
+choose Tools, Redact text, then Try sample payload. Only the copy you choose to
+share is masked.
+
+This test build is ad hoc signed and has not been notarized. macOS may refuse to
+open it. Build from the supplied source with Apple Command Line Tools if needed.
+Do not disable Gatekeeper.

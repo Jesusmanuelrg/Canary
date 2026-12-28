@@ -1,0 +1,11 @@
+.DS_Store
+build/
+Claude-report.txt
+
+launch/node_modules/
+.env*
+*.p8
+*.p12
+*.mobileprovision
+*.provisionprofile
+*.log

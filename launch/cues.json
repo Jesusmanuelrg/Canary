@@ -1,0 +1,67 @@
+{
+  "fps": 60,
+  "frames": 1368,
+  "beat": 36,
+  "booms": [
+    {
+      "f": 144,
+      "g": 1.0,
+      "what": "canary lands, 'This is Canary.'"
+    },
+    {
+      "f": 288,
+      "g": 0.85,
+      "what": "cut to preflight window"
+    },
+    {
+      "f": 432,
+      "g": 0.6,
+      "what": "cut to new clues"
+    },
+    {
+      "f": 576,
+      "g": 1.0,
+      "what": "alert appears, headline changes"
+    },
+    {
+      "f": 720,
+      "g": 0.8,
+      "what": "cut to guarded launch"
+    },
+    {
+      "f": 864,
+      "g": 0.8,
+      "what": "automatic JSON masking"
+    },
+    {
+      "f": 1008,
+      "g": 0.82,
+      "what": "session opt-outs"
+    },
+    {
+      "f": 1152,
+      "g": 1.0,
+      "what": "end card"
+    }
+  ],
+  "words": [
+    0,
+    36,
+    72
+  ],
+  "taps": [
+    216,
+    360,
+    936,
+    1188
+  ],
+  "spikes": [
+    468,
+    504,
+    540
+  ],
+  "chirps": [
+    180,
+    1224
+  ]
+}
