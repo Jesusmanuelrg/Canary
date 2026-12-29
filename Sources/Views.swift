@@ -17,6 +17,7 @@ func adaptive(_ light: Int, _ dark: Int) -> Color {
 }
 let gold = adaptive(0xC98A00, 0xFFCC3D)
 let warning = adaptive(0xB54708, 0xFF9F43)
+let danger = adaptive(0xC0261C, 0xFF6B5E)
 let traffic = adaptive(0x7F9FD6, 0x6F95D6)
 let canvas = adaptive(0xFFFFFF, 0x161616)
 let surface = adaptive(0xF5F5F3, 0x232323)
@@ -104,6 +105,44 @@ func plain(_ text: String) -> String {
     .replacingOccurrences(of: "↓ ", with: "")
 }
 
+// MARK: Concern levels
+
+extension Concern {
+  var color: Color {
+    switch self {
+    case .high: return danger
+    case .review: return warning
+    case .routine: return subtle
+    }
+  }
+  var displayRank: Int {
+    switch self {
+    case .high: return 2
+    case .review: return 1
+    case .routine: return 0
+    }
+  }
+}
+struct ConcernLabel: View {
+  let level: Concern
+  var body: some View {
+    Text(level.rawValue).font(.system(size: 12, weight: .medium)).foregroundStyle(level.color)
+      .lineLimit(1).fixedSize()
+  }
+}
+struct ConcernSummary: View {
+  let assessment: Assessment
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      Text(assessment.level.rawValue).font(.system(size: 15, weight: .semibold))
+        .foregroundStyle(assessment.level.color)
+      Text(assessment.reason)
+      Text(assessment.action).foregroundStyle(subtle)
+    }.fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      .accessibilityElement(children: .combine)
+  }
+}
+
 // MARK: Privacy changelog
 
 struct ChangeFact {
@@ -154,9 +193,6 @@ struct ChangeFacts: View {
     }.font(.system(size: 12))
   }
 }
-extension Package {
-  var reviewReason: String { inlineRequest ? clueText : evidence }
-}
 extension Entry {
   var changeTitle: String {
     switch kind {
@@ -184,25 +220,19 @@ struct Changelog: View {
         Text(
           changes.isEmpty
             ? "No changes recorded in retained history."
-            : "Changes from retained history. Quiet changes didn’t raise an alert."
+            : "Each level describes that change when it was recorded."
         ).note()
       }
       ForEach(all ? changes : Array(changes.prefix(5))) { change in
-        let alert = change.needsAttention(includeNewAddresses: false)
-        HStack(alignment: .top, spacing: 14) {
-          Circle().fill(alert ? warning : subtle.opacity(0.5)).frame(width: 8, height: 8)
-            .padding(.top, 5).accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 8) {
-              Text(change.changeTitle).fontWeight(.medium)
-              Text(alert ? "Alert" : "Quiet").font(.system(size: 12, weight: .medium))
-                .foregroundStyle(alert ? warning : subtle)
-              Spacer()
-              Text(change.date.formatted(date: .abbreviated, time: .shortened)).note()
-                .monospacedDigit()
-            }
-            ChangeFacts(detail: change.detail)
+        VStack(alignment: .leading, spacing: 7) {
+          HStack(spacing: 10) {
+            Text(change.changeTitle).fontWeight(.medium)
+            if let level = change.concern { ConcernLabel(level: level) }
+            Spacer()
+            Text(change.date.formatted(date: .abbreviated, time: .shortened)).note()
+              .monospacedDigit()
           }
+          ChangeFacts(detail: change.detail)
         }
       }
       if changes.count > 5 {
@@ -693,10 +723,12 @@ struct Dashboard: View {
         expandedEvent = open ? nil : e.id
       } label: {
         HStack(spacing: 14) {
-          Circle().fill(alert ? warning : subtle.opacity(0.5)).frame(width: 8, height: 8)
+          Circle().fill(e.concern?.color ?? (alert ? warning : subtle)).frame(width: 8, height: 8)
+            .opacity(alert || (e.concern ?? .routine) != .routine ? 1 : 0.5)
             .accessibilityLabel(alert ? "Alert" : "Event")
           Text(e.summary).fontWeight(.medium)
           Spacer()
+          if let level = e.concern { ConcernLabel(level: level) }
           Text(e.date.formatted(date: .omitted, time: .shortened)).note().monospacedDigit().help(
             e.date.formatted(date: .complete, time: .standard))
           RowHint(open: open)
@@ -741,12 +773,14 @@ struct Dashboard: View {
     let changes = Dictionary(grouping: m.journal.entries.filter { $0.inventoryKey != nil }) {
       $0.inventoryKey ?? ""
     }
+    let assessments = m.assessments
     let keys = m.journal.packages.filter {
       (!changesOnly || changes[$0.key] != nil) && matches($0.value.name + " " + $0.value.team)
     }
     .sorted {
-      if $0.value.concern != $1.value.concern { return $0.value.concern }
-      if $0.value.telemetryClues != $1.value.telemetryClues { return $0.value.telemetryClues }
+      let left = assessments[$0.key]?.level.displayRank ?? 0
+      let right = assessments[$1.key]?.level.displayRank ?? 0
+      if left != right { return left > right }
       return $0.value.name.localizedCaseInsensitiveCompare($1.value.name) == .orderedAscending
     }
     .map(\.key)
@@ -761,7 +795,9 @@ struct Dashboard: View {
         Button("Check an app") { go(6) }.buttonStyle(ActionStyle(kind: .primary))
       }
       VStack(spacing: 0) {
-        appColumns(Text("App"), Text("Last change"), Text("Version"), hint: false).note()
+        appColumns(
+          Text("App"), Text("Concern"), Text("Last change"), Text("Version"), hint: false
+        ).note()
           .padding(.horizontal, 16).frame(height: 36)
         Rule()
         ScrollView {
@@ -773,7 +809,9 @@ struct Dashboard: View {
                   ? "No applications recorded yet" : "No matching applications")
             }
             ForEach(keys, id: \.self) { k in
-              if let p = m.journal.packages[k] { application(k, p, changes[k] ?? []) }
+              if let p = m.journal.packages[k], let assessment = assessments[k] {
+                application(k, p, assessment, changes[k] ?? [])
+              }
             }
           }
         }
@@ -790,13 +828,14 @@ struct Dashboard: View {
     }
   }
   func appColumns(
-    _ name: some View, _ change: some View, _ version: some View, hint: Bool = true,
-    open: Bool = false
+    _ name: some View, _ concern: some View, _ change: some View, _ version: some View,
+    hint: Bool = true, open: Bool = false
   ) -> some View {
     HStack(spacing: 12) {
       name.frame(maxWidth: .infinity, alignment: .leading)
-      change.frame(width: 250, alignment: .leading)
-      version.frame(width: 110, alignment: .leading)
+      concern.frame(width: 104, alignment: .leading)
+      change.frame(width: 232, alignment: .leading)
+      version.frame(width: 84, alignment: .leading)
       RowHint(open: open).opacity(hint ? 1 : 0)
     }
   }
@@ -812,7 +851,9 @@ struct Dashboard: View {
     Self.icons[id] = found
     return found
   }
-  func application(_ k: String, _ p: Package, _ changes: [Entry]) -> some View {
+  func application(_ k: String, _ p: Package, _ assessment: Assessment, _ changes: [Entry])
+    -> some View
+  {
     let open = expanded.contains(k)
     return VStack(alignment: .leading, spacing: 0) {
       Button {
@@ -822,11 +863,8 @@ struct Dashboard: View {
           HStack(spacing: 12) {
             AppMark(icon: icon(p), name: p.name, size: 24, fallback: "app.fill")
             Text(p.name).fontWeight(.medium)
-            if p.concern || p.inlineRequest {
-              Text("Review").font(.system(size: 12, weight: .medium)).foregroundStyle(warning)
-                .help(p.reviewReason)
-            }
           },
+          ConcernLabel(level: assessment.level).help(assessment.reason),
           HStack(spacing: 6) {
             if let last = changes.first {
               Text(last.changeTitle)
@@ -839,13 +877,14 @@ struct Dashboard: View {
           open: open
         ).lineLimit(1).monospacedDigit().padding(.horizontal, 16).frame(height: 44)
       }.buttonStyle(RowStyle()).accessibilityValue(open ? "Expanded" : "Collapsed")
-        .accessibilityHint("Shows the privacy changelog")
+        .accessibilityHint("Shows the concern level and privacy changelog")
       if open {
         VStack(alignment: .leading, spacing: 18) {
+          ConcernSummary(assessment: assessment)
           Changelog(changes: changes)
-          Reveal(title: "current declarations") {
+          Reveal(title: "scan details") {
             VStack(alignment: .leading, spacing: 10) {
-              Text(plain(p.receipt(previous: nil))).lineSpacing(3)
+              Text(plain(p.details(previous: nil))).lineSpacing(3)
               Text("Team ID  " + p.team)
               if !p.parts.isEmpty { Text(p.parts.joined(separator: " · ")).note() }
             }.font(.system(size: 12)).textSelection(.enabled).fixedSize(
@@ -1406,18 +1445,16 @@ struct Preflight: View {
         if let app = selection {
           VStack(alignment: .leading, spacing: 12) {
             HStack {
-              Image(
-                systemName: (app.concern || app.telemetryClues)
-                  ? "exclamationmark.shield.fill" : "doc.text.magnifyingglass"
-              ).foregroundStyle((app.concern || app.telemetryClues) ? warning : subtle)
               Text(app.name).font(.title2.bold())
               Spacer()
               Text(example ? "Simulated update" : "Local scan").note()
             }
-            Rule()
+            ConcernSummary(assessment: app.assessment(previous: previous))
+            Rule().padding(.vertical, 4)
+            Text("What Canary found").fontWeight(.semibold).accessibilityAddTraits(.isHeader)
             let newAccess = app.addedAccess(over: previous)
-            let names = app.signals ?? []
-            let added = Set(names).subtracting(previous?.signals ?? []).sorted()
+            let names = app.references
+            let added = app.newReferences(over: previous)
             fact(
               "Version",
               previous.map { $0.version + " to " + app.version } ?? app.version + " · No comparison"
@@ -1426,45 +1463,26 @@ struct Preflight: View {
               fact("Partial scan", "Some metadata or archive contents could not be read.")
             }
             if let previous, previous.team != app.team {
-              fact("Signing team", "Changed. Verify the source before opening.")
+              fact("Signing team", previous.team + " to " + app.team)
             }
-            if app.concern { fact("Watchlist", app.evidence) }
-            if previous?.signals != nil && !added.isEmpty {
+            if app.watchedBuild { fact("Watchlist", "Version matches the Claude watchlist") }
+            if app.marker { fact("Name marker", "Umber Finch name found") }
+            if !added.isEmpty {
               fact("New code references", added.joined(separator: ", "))
             } else if !names.isEmpty {
               fact("Code references", names.joined(separator: ", "))
             }
             if !newAccess.isEmpty { fact("New declarations", newAccess.joined(separator: ", ")) }
-            if app.inlineRequest {
-              fact(
-                "Why it matters",
-                "Code appears to put a device or account identifier into a JSON request. This check uses the code pattern, regardless of the app’s name."
-              )
-              fact("Execution", "Unknown. Canary did not run this app.")
-            } else if app.telemetryClues {
-              fact(
-                "Possible telemetry",
-                "Request code and native capabilities may be unrelated. No transmission or payload is confirmed."
-              )
-            }
-            if app.concern || app.telemetryClues || !newAccess.isEmpty {
-              fact(
-                "What to do",
-                "Keep the app closed until you verify the change. Use an outbound firewall to block it and its helpers before launch."
-              )
-            } else {
-              fact(
-                "Result",
-                "No matching combination in the items checked. Other tracking may be present.")
-            }
+            if names.isEmpty { fact("Code references", "None found in the items checked") }
+            fact("Execution", "Unknown. Canary did not run this app.")
             Reveal(title: "full comparison") {
-              Text(plain(app.receipt(previous: previous))).font(.system(size: 13)).lineSpacing(5)
+              Text(plain(app.details(previous: previous))).font(.system(size: 13)).lineSpacing(5)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }.padding(.top, 4)
           }.padding(22).frame(maxWidth: .infinity, alignment: .leading).card()
         }
         Text(
-          "A match cannot prove collection or transmission. Checks cover selected metadata, Electron archives and native library references. Code analysis is sampled."
+          "A match cannot prove collection or transmission. Other tracking may be present. Checks cover selected metadata, Electron archives and native library references. Code analysis is sampled."
         ).note().fixedSize(horizontal: false, vertical: true)
       }.frame(maxWidth: .infinity, alignment: .leading)
     }

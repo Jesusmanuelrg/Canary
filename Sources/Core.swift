@@ -72,6 +72,12 @@ struct Meter {
   }
 }
 
+enum Concern: String, Codable {
+  case routine = "Routine"
+  case review = "Worth reviewing"
+  case high = "High concern"
+}
+
 struct Entry: Codable, Identifiable {
   func needsAttention(includeNewAddresses: Bool, volume: Bool = false) -> Bool {
     guard alert else { return false }
@@ -87,6 +93,9 @@ struct Entry: Codable, Identifiable {
   var inventoryKey: String?
   var observedKey: String?
   var routeKey: String?
+  var concern: Concern?
+  var formerTeam: String?
+  var currentTeam: String?
 }
 func retained(_ rows: [Entry], now: Date = Date(), days: Int = 7) -> [Entry] {
   let live = rows.filter { now.timeIntervalSince($0.date) < Double(days) * 86400 }
@@ -106,6 +115,10 @@ func alias(_ input: String, key: SymmetricKey) -> String {
   }.joined()
 }
 enum Scrub {
+  private static let mark = #"(?:\\{0,8}["'])?"#
+  private static let quoted = #"(?:"(?:\\.|[^"\\])*"|'[^']*'|\\"(?:[^"\\]|\\[^"\\]|\\{2}(?:\\["\\]|[^"\\]))*\\")"#
+  private static let secret =
+    #"(?:\#(quoted)|\[[^\]]*\]|[^,;}\r\n]+)"#
   static let rules: [(String, NSRegularExpression)] = [
     (
       "PRIVATE KEY",
@@ -113,27 +126,42 @@ enum Scrub {
     ),
     (
       "HEADER",
-      #"(?im)\b(?:authorization|cookie|set-cookie|x-api-key|proxy-authorization)\s*:[^\r\n]+"#
+      #"(?im)\b(?:authorization|cookie|set-cookie|x-(?:api|auth)-key|proxy-authorization)\s*:[^\r\n]+"#
     ),
     (
       "CONNECTION",
       #"(?i)\b(?:postgres(?:ql)?|mysql|redis[s]?|mongodb(?:\+srv)?|amqps?|sftp|smb|wss?|file)://[^\s<>"]+"#
     ),
+    ("CONNECTION", #"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s/@<>"]{1,512}@[^\s<>"]+"#),
     (
       "SECRET",
-      #"(?im)(?:^|\s)--(?:password|passwd|secret|token|api[-_]key|access[-_]token)(?:=|\s+)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s]+)"#
+      #"(?im)(?:^|\s)--[\w-]{0,40}(?:password|passwd|secret|token|(?:api|access|private)[-_]key)(?:=|\s+)(?:\#(quoted)|\S+)"#
     ),
     (
       "SECRET",
-      #"(?i)["']?\b(?:session(?:[_-]?id)?|refresh[_-]?token|client[_-]?secret|authorization|cookie|passphrase|pin|otp|private[_-]?key|x-api-key|pwd)["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}]+)"#
+      #"(?im)(?:^|\s)(?:-u|--user)(?:=|\s+)(?!\d+:\d+\b)(?:"[^"\s:]+:[^"\r\n]*"|'[^'\s:]+:[^'\r\n]*'|[^\s"':]+:\S+)"#
+    ),
+    ("SECRET", #"(?i)(?<=[?&])(?:code|sig|signature|key|auth)=[^\s&"'<>]+"#),
+    (
+      "SECRET",
+      #"(?i)\#(mark)\b(?:session(?:[_-]?id)?|refresh[_-]?token|client[_-]?secret|authorization|cookie|passphrase|pin|otp|(?:private|signing|encryption|auth)[_-]?key|x-(?:api|auth)-key|pwd)\#(mark)\s*[:=]\s*\#(secret)"#
     ),
     (
       "SECRET",
-      #"(?i)["']?\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credential)[\w-]{0,80}["']?\s*[:=]\s*(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;}]+)"#
+      #"(?i)\#(mark)\b[\w-]{0,80}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|credential)[\w-]{0,80}\#(mark)\s*[:=]\s*\#(secret)"#
     ),
     (
       "TOKEN",
-      #"(?i)\b(?:bearer\s+\S+|(?:AIza|glpat-|npm_|pypi-|hf_|rk_live_|sk_live_|sk_test_|ASIA|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9._-]{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)"#
+      #"(?i)\b(?:bearer\s+\S+|(?:AIza|glpat-|npm_|pypi-|hf_|rk_live_|sk_live_|[sr]k_test_|whsec_|xapp-|ya29\.|shp(?:at|ca|pa|ss)_|ASIA|sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA)[a-z0-9._-]{8,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)"#
+    ),
+    (
+      "REPOSITORY",
+      #"(?i)(?<![\w.@/-])(?:[\w.-]{1,128}@[\w.-]{1,255}:(?=[^\s"'<>]*(?:/|\.git\b))|[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}:(?=[^\s"'<>]*\.git\b))[^\s"'<>,;)]+"#
+    ),
+    ("IDENTITY", #"(?i)\\{0,8}["']name\\{0,8}["']\s*:\s*\#(quoted)"#),
+    (
+      "IDENTITY",
+      #"(?i)\#(mark)\b(?:[a-z]+[_-])?(?:contact|phone|(?:first|last|given|family|display|real)[_ -]?name)\#(mark)\s*[:=]\s*(?:\#(quoted)|[^,;\r\n]+)"#
     ),
     (
       "CONTEXT",
@@ -172,12 +200,15 @@ enum Scrub {
       String($0).trimmingCharacters(in: .whitespaces)
     }.filter { !$0.isEmpty }.sorted { $0.count > $1.count }
     for (label, re) in rules {
-      let buffer = text as NSString
-      let matches = re.matches(in: text, range: NSRange(location: 0, length: buffer.length))
+      let range = NSRange(text.startIndex..., in: text)
+      let matches = re.matches(in: text, range: range)
       guard !matches.isEmpty else { continue }
       count += matches.count
-      text = re.stringByReplacingMatches(
-        in: text, range: NSRange(location: 0, length: buffer.length), withTemplate: "[\(label)]")
+      let buffer = NSMutableString(string: text)
+      for match in matches.reversed() {
+        buffer.replaceCharacters(in: match.range, with: "[\(label)]")
+      }
+      text = buffer as String
     }
     if !names.isEmpty,
       let re = try? NSRegularExpression(

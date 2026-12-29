@@ -45,7 +45,15 @@ For Claude Desktop, **Guarded Claude.app** goes straight to `/Applications/Claud
 
 ![A sample privacy changelog showing one alert and two quiet changes](docs/apps.png)
 
-Under **Apps → Recent changes**, select an app to see up to five recent changes at that installation path. Routine installs, updates and generic analytics references stay quiet. Canary prioritizes new identity collection or tracking declarations, changes to a known signing team, specific identifier request patterns and watchlist matches. You can opt into traffic spike or address alerts separately.
+Every finding comes with a reason and a suggested action. The label describes how soon to review the code. It cannot establish that data left your Mac.
+
+| Concern | Example | What happens |
+| --- | --- | --- |
+| Routine | An analytics library appears without a supported data flow | Recorded quietly |
+| Worth reviewing | New tracking declaration or a device-check endpoint with unknown fields | Shown in the app |
+| High concern | An identifier in a supported request body, a known watchlisted version or a changed signing team | New high-concern findings can trigger a banner if enabled |
+
+**Guarded Open** applies separate launch rules. A partial scan may stop a guarded launch even if the privacy evidence is inconclusive. Address and volume alerts are optional.
 
 ## One update, three questions
 

@@ -12,7 +12,7 @@ These signals cannot suspend execution, guarantee coverage of helpers and comman
 
 ## First use
 
-1. Open Canary. The first inventory and connection sample establish a baseline. An existing Umber Finch filename match still creates an alert.
+1. Open Canary. The first inventory and connection sample establish a baseline. A watchlisted version or direct identifier request can raise an alert on the first scan. A filename match alone is recorded quietly.
 2. Open **History** for dated alerts. Select a row for more context or turn off **Alerts only** for all activity. A badge counts new alerts. Enable **Notification banners** in Settings to request permission from macOS. Banners include the app name and event type and are limited to one every 30 seconds. Enable **Open at login** if you want monitoring after a reboot.
 3. In **Overview**, select an app to see recent traffic or open **Tools → Connections** and select a connection to see its process ID, protocol, port and socket totals. Turn off **Mask IPs** to see remote addresses for the current window. Choose **Watch** to log new addresses and flag large uploads. New addresses stay in History with **Alerts only** off. Enable **Notify on new addresses** in Settings to include them in alerts, badges and optional banners. Process matching uses exact names and names starting with the watched name and a space. The initial list includes Claude, ChatGPT, Cursor, Codex and T3 Code. A name is not proof of process identity.
 4. In **Tools → Redact text**, paste plain text or select JSON. The preview updates automatically. Review it before copying. The original does not go into Canary’s journal. Copying uses the macOS clipboard, which other apps or Universal Clipboard might access. Avoid pasting secrets into third-party apps.
@@ -28,6 +28,8 @@ These signals cannot suspend execution, guarantee coverage of helpers and comman
 ## Build and verify
 
 Run ./test.sh for parser, redaction, privacy, filesystem event and journal tests. Run ./build.sh to compile an ad-hoc signed build for the current architecture with Apple Command Line Tools. Open build/Canary.app or copy it to ~/Applications. Run ./render.sh to render SwiftUI views with generated sample data. The local build has no notarization or distribution signing.
+
+Use `--mask-json` when you only need the structure of a JSON document. For free text, `--redact` recognizes patterns including credentials in commands, signed query parameters, Git remotes, and labeled names and contacts. It can miss unlabelled values or hide ordinary text. Review the copy before sharing. Neither command changes traffic or data already held by a service.
 
 For explicit, local command-line redaction, pipe UTF-8 text up to 128 KiB to the executable. No clipboard access or background monitoring is started by this command.
 
@@ -57,7 +59,7 @@ Canary reads selected usage descriptions from Info.plist and selected declaratio
 
 The main privacy manifest and up to 64 immediate frameworks under Contents/Frameworks are checked, with an 8 MiB total manifest parsing budget. Device and user identifiers, email, location, browsing and search history, contacts, product interactions and crash information are among the recognized categories. Linked-to-identity, tracking and analytics flags come from the publisher’s declarations. A declaration is not proof of collection.
 
-The [component scanner](../Sources/Components.swift) reads up to 16 top-level Resources archives, top-level Resources and Frameworks libraries and selected .node and .dylib files under .asar.unpacked. It caps traversal at 4,096 unpacked entries, 80 files and 768 MiB per scan. Check the partial-scan warning. It looks across included archives for the Umber Finch string, a known switch identifier and device_check_token, with an additional check for a nearby POST and JSON body. A separate library scan checks selected symbol strings. These are references, not verified exports or runtime calls. A symbol and a request in different files never establish which fields were transmitted. Neither a missing encrypted component nor removal of a loader can be established solely by a missing name. Version comparisons show references no longer found and those still present.
+The [component scanner](../Sources/Components.swift) reads up to 16 archives and 16 scripts directly under Resources, top-level Resources and Frameworks libraries and selected .node and .dylib files under .asar.unpacked. It caps traversal at 4,096 unpacked entries, 80 files and 768 MiB per scan. Check the partial-scan warning. It looks across included archives for the Umber Finch string, a known switch identifier and device_check_token, with an additional check for a nearby POST and JSON body. Generic archive string checks sample the first 16 MiB. The three targeted strings and request detector are checked beyond that boundary within the scan budget. A separate library scan checks selected symbol strings. These are references, not verified exports or runtime calls. A symbol and a request in different files never establish which fields were transmitted. Neither a missing encrypted component nor removal of a loader can be established solely by a missing name. Version comparisons show references no longer found and those still present.
 
 The Claude watchlist is a review aid. The [independent analysis](https://github.com/LiteLoaderCC/LiteloaderCC/blob/main/docs/claude-desktop-risk-control.md) distinguishes macOS static analysis from Windows execution tests. Do not extrapolate the Windows payload to a Mac. Canary’s fixtures simulate known versions and strings. They do not reconstruct a historical transmission.
 
@@ -93,7 +95,7 @@ Run `build/Canary.app/Contents/MacOS/Canary --audit-guard` for a read-only check
 
 ## Unknown component checks
 
-The [request detector](../Sources/Evidence.swift) examines the first 16 MiB per included Electron archive in overlapping 512 KiB chunks. It checks up to 32 candidate reads per chunk in windows of about 4 KiB. It recognizes selected fetch, navigator.sendBeacon and axios.post bodies, direct reads, simple zero-argument helpers, constant aliases and nested literal data. It skips common quoted strings and comments. The recognizer does not resolve full JavaScript scopes, arbitrary transports, native instructions or dynamically generated code. Dormant examples and lookalike methods may trigger a finding. No match is inconclusive.
+The [request detector](../Sources/Evidence.swift) examines included Electron archives and selected scripts in overlapping 512 KiB chunks. It checks up to 32 candidate reads per chunk in windows of about 4 KiB. It recognizes selected fetch, navigator.sendBeacon and axios.post bodies, direct reads, selected helpers, aliases, transformations and nested data. It skips common quoted strings and comments. The recognizer does not resolve full JavaScript scopes, arbitrary transports, native instructions or dynamically generated code. Dormant examples and lookalike methods may trigger a finding. No match is inconclusive.
 
 For a reproducible check, run ./test.sh. The test uses an unfamiliar app, a synthetic request spanning a chunk boundary, and controls with unrelated references. There is no replay of the historical Umber Finch binary.
 
@@ -107,7 +109,7 @@ Canary 1.10 also checks the main executable’s 64-bit Mach-O symbol table for s
 
 The JavaScript check can follow several data categories through a simple named function that forwards arguments to a supported request body. It records distinct category and API pairs, up to 16 per archive. It omits arbitrary variable names, literal field values and destinations. This can miss changes that reuse the same data category and API. Reassignment, complex scopes, callbacks, unknown transports, native code and encrypted modules still need manual analysis. The tests include a renamed two-argument wrapper and verify that a read used only as its URL is not reported as body data.
 
-## Reading an update in 1.11
+## Reading an update
 
 - **Changed contents** compares SHA-256 digests of selected archives, libraries and scripts at matching paths. The short identifier beside a filename distinguishes locations. For signed apps the code directory hash can also change after signing or a resource update. This indicates changed bytes or signing metadata. It cannot explain what a compiled function does. Cached inventories rely on size and timestamps. Use Check an app for a fresh scan.
 - **Module evidence** follows a simple named import from a sibling JavaScript file with a single exported zero-argument helper into a supported request. The scan considers up to 16 top-level Resources scripts, with linking limited to files up to 64 KiB. No module is loaded. It does not resolve bundled module graphs or trace through native code. Module evidence alone does not force a guarded refusal.

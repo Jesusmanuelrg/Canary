@@ -100,41 +100,48 @@ struct Finch {
   ]
   static let impact =
     "A full block stops online chats, sync and possibly updates. Blocking one IP can miss other servers. Canary cannot enforce or verify firewall rules."
-  func headline(_ p: Package?, _ flag: String) -> String {
-    if let p, Self.builds.contains(p.version) || p.marker { return "Review the installed build" }
-    if flag == "On" { return "The cached device check is on" }
+  var history: String {
     if !relevant.isEmpty { return "Earlier watchlisted versions found" }
     return files == 0 ? "Earlier versions unknown" : "No listed version found in these logs"
   }
   func components(_ p: Package?) -> String {
-    guard let p, let signals = p.signals, p.stamp.hasPrefix("9/") else {
+    guard let p, let signals = p.signals, p.stamp.hasPrefix(Package.scanPrefix) else {
       return "No current component scan."
     }
     let relevant = signals.filter {
       $0.contains(".node ·") || $0.contains("device_check_token")
-        || $0.contains("switch identifier")
+        || $0.contains("switch identifier") || $0.hasPrefix(RequestEvidence.prefix)
+        || $0.hasPrefix(ModuleEvidence.prefix) || $0.hasPrefix("Feature check around request")
+        || $0 == Package.inlineLabel
     }
     let summary =
       relevant.isEmpty
-      ? "No selected binding or endpoint references found." : relevant.joined(separator: "\n")
+      ? "No selected binding, endpoint or request references found."
+      : relevant.joined(separator: "\n")
     return (p.incomplete == true ? "Partial scan. " : "") + summary
   }
-  func text(_ p: Package?, _ flag: String) -> String {
+  func text(_ p: Package?, _ flag: String, assessment: Assessment? = nil) -> String {
     let list =
       timeline.isEmpty ? "No matching launch records available." : timeline.joined(separator: "\n")
+    let concern =
+      (assessment ?? p?.assessment(cache: flag)).map {
+        "Installed copy · \($0.level.rawValue)\n\($0.reason)\n\($0.action)"
+      } ?? "No installed copy of Claude found."
     return """
       Canary · Claude Desktop · Umber Finch
       Checked \(date.formatted(date:.long,time:.standard))
 
-      \(headline(p,flag))
-      Device inspection and upload are both unconfirmed.
+      \(concern)
+      \(history)
+
+      Observed on this Mac
       Last inventory    \(p?.version ?? "Unavailable")
+      Signing team    \(p?.team ?? "Unavailable")
       Name marker    \(p.map{$0.marker ? "Matched":"No match recorded"} ?? "Unknown")
       Cached switch    \(flag) · current cache cannot establish a past setting
 
       Installed code references
       \(components(p))
-      A native capability and a request in a separate archive do not establish which fields were sent.
 
       Launch history · local time
       \(list)
@@ -143,7 +150,8 @@ struct Finch {
       Only 19.39161.7 and 20.3155.1 are on this Mac watchlist. Other builds are unclassified.
       Version 20.3155.2 was reported to remove the component.
 
-      What could have been checked
+      Not established
+      Device inspection and upload are both unconfirmed. A native capability and a request in a separate archive do not establish which fields were sent.
       Published research describes device identifiers, proxy settings and counts of interactions. The full Windows field list is not established for macOS. No specific fields are confirmed sent from this Mac.
       Traffic totals cannot identify an encrypted report. To investigate further, ask Anthropic whether your account received a device check during these dates, what was received and what is retained.
 
@@ -186,14 +194,10 @@ struct ReportView: View {
       }
     #endif
   }
-  var current: Package? {
-    m.journal.packages.values.filter { $0.name == "Claude" }.sorted {
-      ($0.marker || Finch.builds.contains($0.version))
-        && !($1.marker || Finch.builds.contains($1.version))
-    }.first
-  }
-  var flag: String {
-    m.watches("Claude") && !m.paused ? m.journal.privacy?["Claude"] ?? "Unknown" : "Not monitored"
+  var installed: (app: Package, assessment: Assessment)? {
+    m.assessments.compactMap { key, assessment in
+      m.journal.packages[key].flatMap { $0.isClaude ? ($0, assessment) : nil }
+    }.max { $0.1.level.displayRank < $1.1.level.displayRank }
   }
   func refresh() {
     guard !loading else { return }
@@ -217,7 +221,9 @@ struct ReportView: View {
     panel.nameFieldStringValue = "Canary-Claude-report.txt"
     guard panel.runModal() == .OK, let url = panel.url else { return }
     do {
-      try r.text(current, flag).write(to: url, atomically: true, encoding: .utf8)
+      let installed = installed
+      try r.text(installed?.app, m.claudeCache, assessment: installed?.assessment).write(
+        to: url, atomically: true, encoding: .utf8)
       savingError = ""
     } catch { savingError = "Couldn’t save the report. Choose another location." }
   }
@@ -232,6 +238,8 @@ struct ReportView: View {
     }.padding(.horizontal, 20).padding(.vertical, 14)
   }
   var body: some View {
+    let installed = installed
+    let current = installed?.app
     VStack(alignment: .leading, spacing: 14) {
       HStack {
         Segments(
@@ -283,20 +291,16 @@ struct ReportView: View {
               ActionStyle())
             Text(Finch.impact).note()
           } else if let r = result {
-            HStack(spacing: 14) {
-              Image(systemName: "shield.lefthalf.filled").font(.system(size: 22)).foregroundStyle(
-                gold)
-              VStack(alignment: .leading, spacing: 4) {
-                Text(r.headline(current, flag)).font(.title3.bold())
-                Text(
-                  "Keep the app closed if concerned. Version history cannot prove execution or upload."
-                )
-                .foregroundStyle(
-                  subtle)
+            VStack(alignment: .leading, spacing: 5) {
+              if let installed {
+                ConcernSummary(assessment: installed.assessment)
+              } else {
+                Text("No installed copy of Claude in the last scan.")
+                  .font(.system(size: 15, weight: .semibold))
               }
-              Spacer()
-              Text("Umber Finch").fontWeight(.medium).foregroundStyle(subtle)
-            }.padding(20).card()
+              if installed == nil || !r.relevant.isEmpty { Text(r.history + ".").note() }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(20).card()
+            Text("What Canary found").font(.headline).accessibilityAddTraits(.isHeader)
             VStack(spacing: 0) {
               fact(
                 "Installed version", current?.version ?? "Unavailable",
@@ -310,12 +314,15 @@ struct ReportView: View {
                 "A filename or archive string can indicate presence. It cannot prove execution.")
               Rule()
               fact(
-                "Cached switch", flag,
+                "Cached switch", m.claudeCache,
                 "The last local setting does not tell us whether the check was enabled earlier.")
               Rule()
               fact(
                 "Code references",
-                current?.devicePost == true ? "Device-check POST found" : "Installed components",
+                current?.inlineRequest == true
+                  ? "Device or account data in a request"
+                  : current?.devicePost == true
+                    ? "Device-check POST found" : "Installed components",
                 r.components(current))
               Rule()
               fact(

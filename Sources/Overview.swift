@@ -153,6 +153,21 @@ struct Overview: View {
         ? $0.id.localizedCaseInsensitiveCompare($1.id) == .orderedAscending : $0.sent > $1.sent
     }
   }
+  var flagged: (key: String, app: Package, assessment: Assessment)? {
+    let cacheOn = m.claudeCache == "On"
+    let found = m.assessments.compactMap {
+      key, assessment -> (key: String, app: Package, assessment: Assessment)? in
+      guard let app = m.journal.packages[key],
+        assessment.level == .high || app.marker || (app.isClaude && cacheOn)
+      else { return nil }
+      return (key, app, assessment)
+    }
+    return found.min {
+      let left = $0.assessment.level.displayRank
+      let right = $1.assessment.level.displayRank
+      return left == right ? $0.app.name < $1.app.name : left > right
+    }
+  }
   var body: some View {
     let recent = m.senders.values.reduce(Int64(0)) { $0 + $1.volume.recent }
     let spikes = m.senders.values.filter { $0.volume.high }.sorted {
@@ -203,32 +218,28 @@ struct Overview: View {
           Spacer()
         }
       }.padding(.top, 3)
-      if let (key, risk) = m.journal.packages.filter({
-        $0.value.concern || $0.value.inlineRequest
-      }).sorted(by: {
-        $0.value.concern != $1.value.concern
-          ? $0.value.concern : $0.value.name < $1.value.name
-      }).first {
+      if let (key, risk, assessment) = flagged {
         Button {
           query = ""
-          if risk.concern && risk.name == "Claude" {
+          if risk.isClaude {
             m.page = "Claude report"
           } else {
             review(key)
           }
         } label: {
           HStack(spacing: 14) {
-            Image(systemName: "exclamationmark.shield.fill").foregroundStyle(warning).font(
-              .system(size: 18))
             VStack(alignment: .leading, spacing: 4) {
-              Text(risk.name + " " + risk.version + ": " + risk.evidence).fontWeight(.semibold)
-              Text("Last scan only. Execution and uploads are unknown. Review before opening.")
-                .note()
+              HStack(spacing: 10) {
+                Text(risk.name + " " + risk.version).fontWeight(.semibold)
+                ConcernLabel(level: assessment.level)
+              }
+              Text(assessment.reason).note().multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             ReviewPill()
           }.padding(.horizontal, 20).padding(.vertical, 15).card()
-        }.buttonStyle(.plain).help(risk.reviewReason)
+        }.buttonStyle(.plain).help(assessment.action)
       } else if let top = spikes.first, !m.paused, m.status == "Live" {
         Button {
           focus = top.id
@@ -404,6 +415,9 @@ struct AppReview: View {
             Text("Installed version").fontWeight(.medium)
             Text(package.version).foregroundStyle(subtle)
             Spacer()
+            if let assessment = m.assessments[key] {
+              ConcernLabel(level: assessment.level).help(assessment.reason)
+            }
           }
           if let timeline = ChangeWindow(events: m.journal.entries, inventoryKey: key) {
             VStack(alignment: .leading, spacing: 10) {
@@ -434,10 +448,12 @@ struct AppReview: View {
         ForEach(recent) { e in
           let alert = e.needsAttention(includeNewAddresses: newAddressAlerts, volume: volumeAlerts)
           HStack(spacing: 10) {
-            Circle().fill(alert ? warning : subtle.opacity(0.5)).frame(width: 8, height: 8)
+            Circle().fill(e.concern?.color ?? (alert ? warning : subtle)).frame(width: 8, height: 8)
+              .opacity(alert || (e.concern ?? .routine) != .routine ? 1 : 0.5)
               .accessibilityLabel(alert ? "Alert" : "Event")
             Text(e.summary).lineLimit(2)
             Spacer()
+            if let level = e.concern { ConcernLabel(level: level) }
             Text(e.date.formatted(date: .abbreviated, time: .shortened)).note()
           }
         }

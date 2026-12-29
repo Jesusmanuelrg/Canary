@@ -27,7 +27,7 @@ struct Components {
       .sorted { $0.lastPathComponent < $1.lastPathComponent }
     let scripts = entries.filter { ["js", "mjs"].contains($0.pathExtension) }
     let archives = entries.filter { $0.pathExtension == "asar" }
-    partial = archives.count > 16
+    partial = archives.count > 16 || scripts.count > 16
     files = Array(archives.prefix(16)) + Array(scripts.prefix(16))
     let libraries =
       list(frameworks)
@@ -115,7 +115,7 @@ struct Components {
             hash.update(data: chunk)
             tail.append(chunk)
             let sample = offset < 16 * 1024 * 1024
-            if archive && sample && requests.count < 16 {
+            if archive && requests.count < 16 {
               for hit in RequestEvidence.findings(tail).sorted() where requests.count < 16 {
                 requests.insert(hit)
                 evidence.insert(hit + (main ? "" : " · " + label))

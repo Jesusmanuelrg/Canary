@@ -4,6 +4,7 @@ import Security
 import UserNotifications
 
 struct Package: Codable, Equatable {
+  static let scanPrefix = "10/"
   let name: String, version: String, team: String
   var stamp: String
   let parts: [String], marker: Bool
@@ -40,30 +41,36 @@ struct Package: Codable, Equatable {
     let events = found.contains { $0.hasSuffix("call") || $0 == "Device check endpoint" }
     return identity && events
   }
-  var clueText: String {
+  var references: [String] { (signals ?? []).filter { $0 != "Umber Finch" } }
+  var interpretation: String {
     if requestEvidence != nil {
-      return (signals ?? []).joined(separator: "\n")
-        + ". The code constructs a request. Execution and receipt are unknown. Verify the purpose before opening."
+      return "The code constructs a request. Execution and receipt are unknown."
     }
     if inlineRequest {
       return
         "A fetch request appears to include a machine ID, computer name or account name in its JSON body. This code may never run."
     }
-    let evidence = (signals ?? []).filter { $0 != "Umber Finch" }
-    guard !evidence.isEmpty else { return "" }
     if linkedModule {
-      return evidence.joined(separator: "\n")
-        + "\nA supported import appears to supply a request body. Execution is unknown."
+      return "A supported import appears to supply a request body. Execution is unknown."
     }
-    if evidence.contains(where: { $0.contains("device_check_token") }) {
-      return evidence.joined(separator: "\n")
-        + "\nNative references and request code are separate findings. The fields sent are unknown."
+    if devicePost {
+      return
+        "Native references and request code are separate findings. The fields sent are unknown."
     }
-    let summary =
-      telemetryClues
-      ? "Possible telemetry. Identifiers or activity counts appear alongside event code. The matches may be unrelated."
+    if telemetryClues {
+      return
+        "Possible telemetry. Identifiers or activity counts appear alongside event code. The matches may be unrelated."
+    }
+    return references.isEmpty
+      ? "No supported link from a device read to a request body found in the sample."
       : "Code references alone don’t establish collection."
-    return evidence.joined(separator: " · ") + "\n" + summary
+  }
+  var clueText: String {
+    references.isEmpty ? "" : (references + [interpretation]).joined(separator: "\n")
+  }
+  func newReferences(over old: Package?) -> [String] {
+    guard let old, old.incomplete != true, let previous = old.signals else { return [] }
+    return Set(references).subtracting(previous).sorted()
   }
   func newClues(over old: Package?) -> Bool {
     if inlineRequest && old?.inlineRequest != true { return true }
@@ -72,40 +79,8 @@ struct Package: Codable, Equatable {
     return old.signals != nil
       && (!old.telemetryClues || !Set(signals ?? []).isSubset(of: old.signals ?? []))
   }
-  func requiresReview(after old: Package?) -> Bool {
-    if watchedBuild && (old?.watchedBuild != true || old?.version != version) { return true }
-    if marker && old?.marker != true { return true }
-    if inlineRequest && old?.inlineRequest != true { return true }
-    if let old, old.stamp.hasPrefix("9/"), inlineRequest,
-      !(signals ?? []).filter({ $0.hasPrefix(RequestEvidence.prefix) }).allSatisfy({
-        old.signals?.contains($0) == true
-      })
-    {
-      return true
-    }
-    guard let old else { return false }
-    if devicePost && !old.devicePost && old.stamp.hasPrefix("9/") { return true }
-    if old.team != "unavailable" && team != old.team { return true }
-    let added = Set(addedAccess(over: old))
-    return !added.isDisjoint(with: [
-      "Tracking declared", "Device ID collection", "User ID collection",
-      "Precise location collection", "Browsing history collection",
-    ])
-  }
-  var watchedBuild: Bool {
-    (name == "Claude" || bundleID == "com.anthropic.claudefordesktop")
-      && Finch.builds.contains(version)
-  }
-  var concern: Bool { watchedBuild || marker }
-  var evidence: String {
-    if inlineRequest { return requestEvidence ?? Self.inlineLabel }
-    if devicePost { return "Device-check POST code found · payload unknown" }
-    if watchedBuild && marker { return "Watchlisted Claude version and Umber Finch name found" }
-    if watchedBuild { return "Version matches the Claude watchlist" }
-    if marker { return "Umber Finch name found" }
-    if telemetryClues { return "Possible telemetry · review code references" }
-    return "No watchlist match in checked items"
-  }
+  var isClaude: Bool { name == "Claude" || bundleID == "com.anthropic.claudefordesktop" }
+  var watchedBuild: Bool { isClaude && Finch.builds.contains(version) }
   static let entitlementNames = [
     "com.apple.security.network.client": "Outgoing network",
     "com.apple.security.network.server": "Incoming network",
@@ -136,77 +111,61 @@ struct Package: Codable, Equatable {
     "NSSpeechRecognitionUsageDescription": "Speech recognition",
   ]
   func addedAccess(over prior: Package?) -> [String] {
-    guard let previous = prior?.declarations else { return [] }
+    guard let prior, prior.incomplete != true, let previous = prior.declarations else { return [] }
     return Set(declarations ?? []).subtracting(previous).sorted()
   }
   func receipt(previous: Package?) -> String {
-    var lines = [evidence]
-    if !clueText.isEmpty { lines.append(clueText) }
-    if let previous, bundleID != nil, previous.bundleID == bundleID, let prior = previous.signals,
-      incomplete != true, previous.incomplete != true
-    {
-      let gone = Set(prior).subtracting(signals ?? []).sorted()
-      let remaining = Set(prior).intersection(signals ?? []).sorted()
-      if !gone.isEmpty { lines.append("No longer found  " + gone.joined(separator: ", ")) }
-      if !remaining.isEmpty { lines.append("Still present  " + remaining.joined(separator: ", ")) }
+    let finding = assessment(previous: previous)
+    return [
+      finding.level.rawValue + " · " + finding.reason, finding.action, "",
+      details(previous: previous),
+    ].joined(separator: "\n")
+  }
+  func details(previous: Package?) -> String {
+    let old = bundleID != nil && previous?.bundleID == bundleID ? previous : nil
+    var observed = [
+      old.map { "Version  " + $0.version + " → " + version }
+        ?? "Version  " + version + " · No matching comparison available"
+    ]
+    func list(_ label: String, _ items: [String]) {
+      if !items.isEmpty { observed.append(label + "  " + items.joined(separator: ", ")) }
     }
-    if incomplete == true || previous?.incomplete == true {
-      lines.append("Partial scan. Some metadata or archive contents could not be read.")
+    if incomplete == true || old?.incomplete == true {
+      observed.append("Partial scan. Some metadata or archive contents could not be read.")
     }
-    if let previous, previous.bundleID != nil, previous.bundleID == bundleID {
-      let modified = changedBinaries(previous)
-      if !modified.isEmpty { lines.append("Changed contents  " + modified.joined(separator: ", ")) }
-      if let baseline = previous.signals {
-        let added = Set(signals ?? []).subtracting(baseline).sorted()
-        if !added.isEmpty { lines.append("New code references  " + added.joined(separator: ", ")) }
-      }
-      lines.append("Version  " + previous.version + " → " + version)
-      if previous.team != team {
-        lines.append("Signing team changed. Verify the source before opening.")
-      }
-      if previous.declarations != nil {
-        let added = addedAccess(over: previous)
-        lines.append(
-          added.isEmpty
-            ? "No new access declarations found."
-            : "New declarations  " + added.joined(separator: ", "))
-        let removed = previous.addedAccess(over: self)
-        if !removed.isEmpty {
-          lines.append("Removed declarations  " + removed.joined(separator: ", "))
-        }
-      }
-      let added = Set(parts).subtracting(previous.parts)
-      let removed = Set(previous.parts).subtracting(parts)
-      lines.append("Selected components  +" + String(added.count) + "  −" + String(removed.count))
-      if previous.marker != marker {
-        lines.append(
-          marker
-            ? "Umber Finch name appeared." : "Umber Finch name no longer found in checked items.")
-      }
-    } else {
-      lines.append("Version  " + version + " · No matching comparison available")
+    if watchedBuild { observed.append("Watchlist  Version matches the Claude watchlist") }
+    if marker {
+      observed.append("Umber Finch name found")
+    } else if old?.marker == true && incomplete != true {
+      observed.append("Umber Finch name no longer found in checked items.")
     }
-    lines.append(
+    let added = newReferences(over: old)
+    list("New code references", added)
+    list("Code references", references.filter { !added.contains($0) })
+    if let old {
+      list("No longer found", old.newReferences(over: self))
+      list("Changed contents", changedBinaries(old))
+      if old.team != team { observed.append("Signing team  " + old.team + " → " + team) }
+      list("New declarations", addedAccess(over: old))
+      list("Removed declarations", old.addedAccess(over: self))
+      let gained = Set(parts).subtracting(old.parts).count
+      let lost = Set(old.parts).subtracting(parts).count
+      observed.append("Selected components  +\(gained)  −\(lost)")
+    }
+    observed.append(
       "Declared access  "
         + ((declarations ?? []).isEmpty
           ? "None found in checked keys" : declarations!.joined(separator: ", ")))
-    if !inlineRequest && !linkedModule {
-      lines.append(
-        "Identifier flow  No supported link from a device read to a request body found in the sample."
-      )
-    }
-    lines.append("Execution and delivery  Unknown. This is a static check.")
-    lines.append("Enforcement  Inspection alone cannot block a launch or connection.")
-    if concern || inlineRequest {
-      lines.append(
-        "Keep the app closed. Verify the update or block outbound connections for the app and its helpers before launch."
-      )
-    }
-    if telemetryClues && !inlineRequest && !concern {
-      lines.append(
-        "Review the purpose of these references. They may be unrelated or used for diagnostics.")
-    }
-    return lines.joined(separator: "\n")
+    return """
+      Observed
+      \(observed.joined(separator: "\n"))
+
+      Inferred
+      \(interpretation)
+
+      Unknown
+      Execution and delivery. This is a static check and cannot block a launch or connection.
+      """
   }
   static func scan(_ url: URL, old: Package?) -> Package? {
     let fm = FileManager.default
@@ -248,7 +207,7 @@ struct Package: Codable, Equatable {
     }
     var components = Components(resources: resources, frameworks: frameworkRoot)
     let stamp =
-      "9/" + (components.partial ? "partial/" : "sample/")
+      Package.scanPrefix + (components.partial ? "partial/" : "sample/")
       + ([url, info, resources, signature] + manifests + components.files
       + [executable].compactMap { $0 }
       + ["MacOS", "PlugIns", "Frameworks", "XPCServices"].map { root.appendingPathComponent($0) })
@@ -648,7 +607,7 @@ final class Monitor: ObservableObject {
       let priority = p.requiresReview(after: old)
       if let old, !priority, old.version == p.version, old.team == p.team, old.parts == p.parts,
         old.marker == p.marker,
-        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix("9/")
+        old.signals == nil || old.declarations == nil || !old.stamp.hasPrefix(Package.scanPrefix)
       {
         continue
       }
@@ -662,7 +621,7 @@ final class Monitor: ObservableObject {
             : clues
               ? "Telemetry clues"
               : !addedAccess.isEmpty ? "New access" : old == nil ? "Installed" : "Updated"
-      if journal.initialized || priority {
+      if journal.initialized || priority || p.marker {
         var detail = "v\(p.version) · Team \(p.team)"
         if let old, old.version != p.version { detail = "v\(old.version) → " + detail }
         if signer { detail += " (was \(old!.team))" }
@@ -680,24 +639,20 @@ final class Monitor: ObservableObject {
         if old?.inlineRequest == true && !p.inlineRequest && p.incomplete != true {
           detail += " · Previous request pattern no longer found"
         }
-        if clues { detail += " · " + p.clueText }
-        if priority && !p.inlineRequest && !flagged && !p.marker && !p.devicePost {
-          detail +=
-            signer
-            ? " · Verify the publisher before opening."
-            : " · The developer declares a new use of data. Check the privacy policy. Collection is unconfirmed."
-        }
+        if clues { detail += " · " + p.references.joined(separator: "\n") }
         if !addedAccess.isEmpty {
           detail += " · Newly declared: " + addedAccess.joined(separator: ", ")
         }
         if p.incomplete == true { detail += " · Partial scan" }
         if flagged {
-          detail +=
-            " · Version on the Umber Finch watchlist. Review Claude report before using it."
+          detail += " · Version on the Umber Finch watchlist"
         }
-        if p.marker { detail += " · Name match only, execution unconfirmed" }
+        if p.marker { detail += " · Umber Finch name found" }
         events.append(
-          Entry(kind: kind, app: p.name, detail: detail, alert: priority, inventoryKey: id))
+          Entry(
+            kind: kind, app: p.name, detail: detail, alert: priority, inventoryKey: id,
+            concern: p.assessment(previous: old).level, formerTeam: signer ? old?.team : nil,
+            currentTeam: signer ? p.team : nil))
       }
     }
     return events

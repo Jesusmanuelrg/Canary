@@ -18,6 +18,10 @@ withheld 2 --mask-json '{"hideMe":'
 printf '{"email":"hideMe"}' | "$bin" --mask-json > "$work/out"
 grep -q _identity "$work/out"
 if grep -q hideMe "$work/out"; then exit 1; fi
+printf '%s\n' '{"name":"hideMe"}' 'contact: hideMe' 'git@github.com:hideMe/repo.git' 'kept text' |
+  "$bin" --redact > "$work/out"
+grep -qx 'kept text' "$work/out"
+if grep -q hideMe "$work/out"; then exit 1; fi
 mkdir -p "$work/Claude.app/Contents"
 plutil -create xml1 "$work/Claude.app/Contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string 20.3155.1 "$work/Claude.app/Contents/Info.plist"
@@ -76,3 +80,9 @@ test "$status" = 1
 grep -q 'source.mjs → destination.js' "$work/out"
 if grep -q 'No supported link' "$work/out"; then exit 1; fi
 echo 'Cross-file request evidence appears consistently in the CLI report'
+for i in {1..15}; do touch "$app/Resources/extra-$i.js"; done
+status=0
+"$bin" --check-app "$work/Unlisted.app" > "$work/out" || status=$?
+test "$status" = 2
+grep -q 'only read part' "$work/out"
+echo 'Exceeding the script limit reports an incomplete scan'

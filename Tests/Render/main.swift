@@ -70,18 +70,18 @@ for appName in m.senders.keys {
     ? kiteIcon() : NSWorkspace.shared.icon(forFile: prefix + appName + ".app")
 }
 m.lastScan = Date()
-// Same detail format as Monitor.scan. Quiet changes sit beside the one alert.
 let update = Package(
   name: kite, version: "3.3", team: "Example", stamp: "",
   parts: ["MacOS/Paper Kite", "Resources/app.asar", "Resources/sync.node"], marker: false,
   declarations: ["Device ID collection", "Microphone"],
-  signals: ["Analytics event call", "Device ID"])
+  signals: ["Analytics event call", "Device ID", RequestEvidence.prefix + "machine ID in fetch"])
 func change(
   _ kind: String, _ app: String, _ key: String, hours: Double, _ detail: String, alert: Bool = false
 ) -> Entry {
   Entry(
     date: Date().addingTimeInterval(-hours * 3600), kind: kind, app: app, detail: detail,
-    alert: alert, inventoryKey: key)
+    alert: alert, inventoryKey: key,
+    concern: alert ? .high : kind == "New access" ? .review : .routine)
 }
 m.journal.entries =
   ([
@@ -91,7 +91,7 @@ m.journal.entries =
     change(
       "Telemetry clues", kite, "0", hours: 2,
       "v3.2 → v3.3 · Team Example · " + update.clueText
-        + " · Newly declared: Device ID collection", alert: true),
+        + " · Newly declared: Device ID collection", alert: update.requiresReview(after: nil)),
     change(
       "New access", kite, "0", hours: 27,
       "v3.1 → v3.2 · Team Example · +1 components: Resources/sync.node · Newly declared: Microphone"

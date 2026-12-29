@@ -178,8 +178,7 @@ if arguments.first == "--check-app" {
   exit(
     app.incomplete == true || previous?.incomplete == true
       ? 2
-      : app.concern || app.telemetryClues || !app.addedAccess(over: previous).isEmpty
-        || (previous != nil && previous?.team != app.team) ? 1 : 0)
+      : app.assessment(previous: previous).level == .routine ? 0 : 1)
 }
 // Explicit stdin only. This path never starts the monitor or touches the journal.
 if ["--redact", "--guard", "--mask-json"].contains(arguments.first ?? "") {

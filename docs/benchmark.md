@@ -1,8 +1,19 @@
-# Canary 1.9 detection benchmark
+# Canary detection benchmark
 
 Run `./build.sh` and then `python3 Tests/benchmark.py` on macOS. Append paths to readable app bundles to measure additional scans. The [fixture set](../Tests/benchmark.py) writes inert strings into temporary bundles and starts the Canary CLI only.
 
-## Results on one Apple silicon Mac
+## Canary 1.12
+
+Canary found **24 of 27** synthetic JavaScript flows into request bodies. **None of 26 controls** produced a request finding. The three misses used a custom transport, template interpolation and a helper called before its declaration. The benchmark lists these separately so they remain visible. These figures describe the fixtures, not a detection rate for real apps.
+
+| Bundle inspected without launch | Default rules | Claude-specific indicators disabled |
+| --- | --- | --- |
+| Maccy 2.7.1 and 2.8.0 | Routine | Routine |
+| Claude Desktop 20.3155.2 | Worth reviewing. Device-check request code | Worth reviewing. Identifier and analytics references may be unrelated |
+
+The generic result gives someone a reason to look closer. It cannot identify the original module or establish what ran. The historical affected build was unavailable for replay. See the rule-removal procedure below.
+
+## Earlier results on one Apple silicon Mac, version 1.9
 
 Eight of nine synthetic requests were flagged. All eight negative examples stayed quiet. The scanner recognized a direct read, a named helper, an arrow function, immutable aliases, nested objects, an intervening statement, arrays and a literal bracket property. It missed a custom transport. Negative examples include unused helpers, unrelated fields, comments, a quoted example and an identifier length. These are small regression fixtures. They do not measure accuracy across desktop apps.
 

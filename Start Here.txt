@@ -2,6 +2,12 @@ CANARY   /   macOS 14+ · Apple silicon · local test build
 
 No AI model, API key, account or subscription is required.
 
+Read a finding
+Routine means the scan found no higher concern in the items checked.
+Worth reviewing means there is a reason to take a closer look.
+High concern means check the evidence before opening the app.
+A label cannot tell you that a company received or retained data.
+
 For everyday monitoring
 Open Canary.app and click the bird in your menu bar. Let the first scan finish.
 Open Apps, then Recent changes. A quiet item is recorded without interrupting you.

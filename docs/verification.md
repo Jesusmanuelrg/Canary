@@ -1,4 +1,4 @@
-# Canary 1.9 verification notes
+# Canary 1.12 verification notes
 
 ## What the tests cover
 
@@ -10,6 +10,12 @@
 - The CLI suite uses a stand-in executable for Claude Code. It verifies the opt-out environment, not the actual behavior of a third-party service.
 - Launch fixtures exercise the bundle-check handler directly with pause, repeated notices, an external app change and an inventory refresh. Live notification timing still needs a Mac session.
 - Additional fixtures cover framework declarations, adjacent const assignments, three JavaScript APIs, quoted examples and comments. Approval checks hold a different signing team. Same-name route observations at another installation path are excluded.
+
+## Checking a report
+
+Run `./test.sh`, then `./build.sh` and `./Tests/cli.sh`. Compare two copies of a signed application with the same bundle identifier using `--check-app NEW.app OLD.app`. A changed hash indicates changed content. Review new and removed references separately. A new hostname in a supported request body carries more weight than a library name alone.
+
+For a reproducible check without the known Claude indicators, use `./Tests/blind.sh /path/to/Example.app`. The [benchmark notes](benchmark.md) describe what this test can establish. No current test establishes whether the original affected Mac build sent a device report.
 
 ## Storage and pre-execution checks
 

@@ -39,7 +39,9 @@ try version("1.1")
 try Data((String(repeating: "A", count: 524285) + "umber-finch.bin").utf8).write(
   to: res.appendingPathComponent("app.asar"))
 m.scan()
-waitFor { m.journal.entries.contains { $0.kind == "Finch marker" && $0.alert } }
+waitFor {
+  m.journal.entries.contains { $0.kind == "Finch marker" && !$0.alert && $0.concern == .review }
+}
 try fm.removeItem(at: res.appendingPathComponent("app.asar"))
 try version("1.2")
 m.scan()
@@ -210,7 +212,8 @@ precondition(
 print("Unlisted cross-chunk request shape detected, separated references and literal text ignored")
 precondition(!base.requiresReview(after: nil))
 precondition(!update.requiresReview(after: base))
-precondition(revised.requiresReview(after: update))
+precondition(
+  revised.assessment(previous: update).level == .review && !revised.requiresReview(after: update))
 precondition(!revised.requiresReview(after: revised))
 precondition(unknown.requiresReview(after: nil))
 let exampleGuard = LaunchGuard(url: demo)
@@ -303,7 +306,9 @@ precondition(
   locationPackage.declarations?.contains("Precise location collection for analytics") == true)
 precondition(
   locationPackage.declarations?.contains("Precise location collection linked to identity") == true)
-precondition(locationPackage.requiresReview(after: embedded))
+precondition(
+  locationPackage.assessment(previous: embedded).level == .high
+    && !locationPackage.requiresReview(after: embedded))
 print("Embedded usage, tracking and identity linkage passed")
 
 let launches = Monitor(
@@ -432,3 +437,85 @@ precondition(
   ).contains { $0.hasPrefix("Feature check") })
 precondition(!removed.changedBinaries(multi).isEmpty)
 print("Sibling module resolution, feature checks and changed component hashes passed")
+
+precondition(clear.assessment().level == .routine && base.assessment().level == .routine)
+precondition(partial.assessment().level == .review && markerOnly.assessment().level == .review)
+precondition(update.assessment().level == .review && !update.requiresReview(after: base))
+precondition(multi.assessment().level == .review && !multi.requiresReview(after: removed))
+precondition(unknown.assessment().level == .high && !unknown.requiresReview(after: unknown))
+precondition(
+  base.assessment(previous: swapped).level == .high && base.requiresReview(after: swapped))
+var changedGate = unknown
+changedGate.signals =
+  (unknown.signals ?? []) + ["Feature check around request · activation and remote control unknown"]
+precondition(
+  changedGate.requiresReview(after: unknown) && !changedGate.requiresReview(after: changedGate))
+let replayed = try JSONDecoder().decode(Entry.self, from: JSONEncoder().encode(launchEvents[0]))
+precondition(replayed.concern == .high)
+print("Routine, review, high concern, stored labels and duplicate suppression passed")
+
+let ratings = Monitor(
+  directory: tmp.appendingPathComponent("ratings"), applicationRoots: [apps], testingKey: testKey)
+ratings.journal.watch = ["Claude"]
+ratings.scan()
+waitFor { ratings.journal.initialized && !ratings.scanning }
+let claudeKey = ratings.journal.packages.first { $0.value.isClaude }!.key
+let scanned = ratings.journal.packages[claudeKey]!
+func signed(_ team: String, version: String = "unlisted") -> Package {
+  Package(
+    name: "Claude", version: version, team: team, stamp: scanned.stamp, parts: scanned.parts,
+    marker: false, bundleID: scanned.bundleID, declarations: scanned.declarations,
+    signals: scanned.signals)
+}
+ratings.journal.entries = []
+var resigned = signed("ORIGINAL")
+resigned.stamp = ""
+ratings.journal.packages[claudeKey] = resigned
+ratings.scan()
+waitFor { !ratings.scanning }
+let signerEntry = ratings.journal.entries.first { $0.inventoryKey == claudeKey }!
+precondition(signerEntry.detail.contains("Team \(scanned.team) (was ORIGINAL)"))
+precondition(signerEntry.concern == .high && ratings.assessments[claudeKey]?.level == .high)
+ratings.journal.packages[claudeKey] = signed(scanned.team)
+precondition(ratings.assessments[claudeKey]!.reason.contains("ORIGINAL"))
+ratings.journal.entries = []
+precondition(ratings.assessments[claudeKey]?.level == .routine)
+let misleading = Entry(kind: "Updated", app: "Claude", detail: "Team B (was A)", alert: false, inventoryKey: claudeKey)
+precondition(signed("B").formerTeam(in: [misleading]) == nil)
+precondition(signed("C").formerTeam(in: [signerEntry]) == nil)
+print("Current rating agrees with retained signer changes and clears with history")
+
+ratings.journal.privacy = ["Claude": "On"]
+precondition(ratings.assessments[claudeKey]?.level == .review)
+ratings.paused = true
+precondition(ratings.assessments[claudeKey]?.level == .review)
+ratings.journal.watch = []
+precondition(ratings.assessments[claudeKey]?.level == .routine)
+precondition(clear.assessment(cache: "Off").level == .routine)
+precondition(base.assessment(cache: "On").level == .routine)
+precondition(report.text(clear, "On").contains("Installed copy · Worth reviewing"))
+precondition(!report.text(clear, "On").contains("Installed copy · Routine"))
+precondition(report.text(clear, "Off").contains("Earlier watchlisted versions found"))
+precondition(report.text(unknown, "Off").contains(RequestEvidence.prefix))
+print("Cached switch, earlier versions and request evidence agree in the Claude report")
+
+let watched = signed("Example", version: "20.3155.1")
+for app in [watched, markerOnly, clear, unknown, multi, partial] {
+  let finding = app.assessment()
+  let details = app.details(previous: nil)
+  precondition(!(finding.reason + finding.action).contains("Claude report"))
+  precondition(!details.contains(finding.reason) && !details.contains(finding.action))
+  precondition(app.receipt(previous: nil).hasSuffix(details))
+  let observed = details.components(separatedBy: "\n\nInferred\n")
+  precondition(observed.count == 2 && !observed[0].contains(app.interpretation))
+}
+var partialMarker = markerOnly
+partialMarker.incomplete = true
+precondition(partialMarker.assessment().reason.contains("Umber Finch"))
+precondition(partialMarker.assessment().reason.contains("only read part"))
+var partialUpdate = update
+partialUpdate.incomplete = true
+precondition(revised.addedAccess(over: partialUpdate).isEmpty)
+precondition(!revised.details(previous: partialUpdate).contains("New "))
+precondition(update.details(previous: base).contains("New code references"))
+print("Self-contained reasons, separate inference and partial baselines passed")

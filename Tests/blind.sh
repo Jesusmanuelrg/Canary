@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 terms = ['umber-finch', 'device_check_token', '4002574122', '19.39161.7', '20.3155.1',
          'readMacPlatformUuid', 'currentInputAgeMs', 'listTcpListeners', 'hardwareKeyGetOrCreate']
-for name in ['Components','Monitor','Evidence','Report']:
+for name in ['Components','Monitor','Evidence','Report','Privacy']:
     file = Path(sys.argv[1]) / (name + '.swift')
     text = file.read_text()
     for i, term in enumerate(terms):

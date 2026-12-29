@@ -61,9 +61,23 @@ for value in [
   "--token hideMe", "session_id=hideMe", "glpat-hideMe123456",
   "~/Library/hideMe", "hideMe.example", "hardware_uuid: hideMe",
   #"{"latitude": "hideMe", "longitude": "hideMe"}"#,
-  "Authorization: Basic hideMe", "sk_live_hideMe123456", "full name: hideMe",
+  "Authorization: Basic hideMe", "sk_live_" + "hideMe123456", "full name: hideMe",
+  #"{"name": "a \"quoted\" hideMe"}"#, #"msg="{\"name\":\"two hideMe\"}""#,
+  "password=two words hideMe", "DB_PASSWORD: many words hideMe", "passphrase=one hideMe",
+  "contact: hideMe", #""contact": "Doe, hideMe""#, "first_name=hideMe",
+  "git@github.com:hideMe/repo.git", "git@10.0.0.1:hideMe/repo", "github.com:hideMe/repo.git",
+  "Authorization=Bearer hideMe", #"{"Authorization":["Bearer hideMe"]}"#,
+  #"msg="{\"password\":\"two hideMe\"}""#, #"{\"password\":\"a\\\"b hideMe\"}"#, "--client-secret hideMe", "curl -u " + "dev:hideMe url",
+  "ldap://dev:hideMe@directory/base", "GET /callback?code=hideMe&state=1", "X-Auth-Key: hideMe",
 ] {
   precondition(!Scrub.run(value).0.contains("hideMe"))
+}
+for value in [
+  "Please contact support about the name field.", "name: build step finished",
+  "image@sha256:abc loaded", "docker run -u 1000:1000 alpine", "exit code: 1, key=value",
+  "react@18.3.1 installed at 12:34", "--max-tokens 100 --user dev",
+] {
+  precondition(Scrub.run(value).0 == value)
 }
 print("Additional credentials, account, location and device fixtures passed")
 let shape = PayloadPreview.mask(
