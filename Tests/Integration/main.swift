@@ -500,6 +500,10 @@ precondition(report.text(unknown, "Off").contains(RequestEvidence.prefix))
 print("Cached switch, earlier versions and request evidence agree in the Claude report")
 
 let watched = signed("Example", version: "20.3155.1")
+for copies in [[markerOnly, watched], [watched, markerOnly]] {
+  let selected = Finch.highestConcern(copies.map { ($0, $0.assessment()) })
+  precondition(selected?.app == watched && selected?.assessment.level == .high)
+}
 for app in [watched, markerOnly, clear, unknown, multi, partial] {
   let finding = app.assessment()
   let details = app.details(previous: nil)

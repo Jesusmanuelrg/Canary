@@ -142,11 +142,8 @@ if CommandLine.arguments.dropFirst().first == "--claude-report" {
     URL(fileURLWithPath: "/Applications/Claude.app"),
     home.appendingPathComponent("Applications/Claude.app"),
   ].compactMap { Package.scan($0, old: nil) }
-  let report = Finch.local
-  print(
-    report.text(
-      copies.first(where: { $0.marker || Finch.builds.contains($0.version) }) ?? copies.first, flag)
-  )
+  let selected = Finch.highestConcern(copies.map { ($0, $0.assessment(cache: flag)) })
+  print(Finch.local.text(selected?.app, flag, assessment: selected?.assessment))
   exit(0)
 }
 let arguments = Array(CommandLine.arguments.dropFirst())

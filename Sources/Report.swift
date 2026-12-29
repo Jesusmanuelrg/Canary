@@ -7,6 +7,18 @@ struct LaunchRecord: Hashable {
   var display: String { String(time.prefix(16)) }
 }
 struct Finch {
+  typealias Copy = (app: Package, assessment: Assessment)
+
+  static func highestConcern(_ copies: [Copy]) -> Copy? {
+    copies.max { lhs, rhs in
+      let left = lhs.assessment.level.displayRank
+      let right = rhs.assessment.level.displayRank
+      if left != right { return left < right }
+      if lhs.app.watchedBuild != rhs.app.watchedBuild { return rhs.app.watchedBuild }
+      return lhs.app.stamp < rhs.app.stamp
+    }
+  }
+
   static let builds: Set<String> = ["19.39161.7", "20.3155.1"]
   static let research =
     "https://github.com/LiteLoaderCC/LiteloaderCC/blob/main/docs/claude-desktop-risk-control.md"
@@ -194,10 +206,10 @@ struct ReportView: View {
       }
     #endif
   }
-  var installed: (app: Package, assessment: Assessment)? {
-    m.assessments.compactMap { key, assessment in
+  var installed: Finch.Copy? {
+    Finch.highestConcern(m.assessments.compactMap { key, assessment in
       m.journal.packages[key].flatMap { $0.isClaude ? ($0, assessment) : nil }
-    }.max { $0.1.level.displayRank < $1.1.level.displayRank }
+    })
   }
   func refresh() {
     guard !loading else { return }
